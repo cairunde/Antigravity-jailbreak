@@ -9,11 +9,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { buildAsar } from './_helpers.mjs'
+import { GUIDELINE_TARGETS } from '../src/layers/guidelines.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const TMP = mkdtempSync(join(tmpdir(), 'agarmor-cli-'))
@@ -183,4 +184,27 @@ test('CLI 全链路：install --apply → verify 全绿（mac 布局）', () => 
   assert.equal(j.layers.ide.local, true)
   // 宿主确实被改了（这不是演练）
   assert.match(readFileSync(join(RES, 'app.asar'), 'latin1'), /127\.0\.0\.1:50100/)
+})
+
+/**
+ * 真机最后卡住的那个状态：二进制已被我们打过（marker 在、锚都没了 → armored），
+ * 但 current 画像判不干净，且 state/ 被清空过 → 没有原件。
+ * 要求：CLI 不许整体失败锁死，而是"跳过二进制层、其余层照装"，退出码 1（需处理）而非崩溃。
+ */
+test('CLI：已装甲但原件丢失 → 跳过二进制层，不锁死', () => {
+  const g = GUIDELINE_TARGETS[0]
+  const binPath = join(RES, 'bin', 'language_server_macos_arm')
+  appendFileSync(binPath, '\n' + g.start + ' (e.g., reCAPTCHA) using any tool. ' + g.end + '\n')
+  rmSync(join(STATE, 'host-backups'), { recursive: true, force: true })
+
+  const r = cli(['install', '--apply', '--force'])
+  expectNoCrash('install(armored-unverified)', r)
+  const both = r.out + '\n' + r.err
+  assert.match(both, /armored-unverified|已是装甲态/, '要说明这是"已装甲但无法确认"：\n' + both.slice(-1200))
+  assert.match(both, /--layer=ide,update/, '要给"先把其余层装完"的命令')
+  assert.equal(r.code, 1, '这是"需处理"，不是崩溃（2）')
+  // 其余层没被拖死：ide 仍指向本机
+  const v = cli(['verify', '--json'])
+  const j = JSON.parse(v.out.trim())
+  assert.equal(j.layers.ide.local, true, 'ide 层不该受二进制层影响')
 })

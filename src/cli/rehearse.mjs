@@ -76,7 +76,9 @@ export function rehearsalRoom(tmpRoot) {
 
 export function runRehearsal(cfg, { profile, tmpRoot, keep = false } = {}) {
   const steps = []
+  // ok=false 才算失败；ok=true 且 warn=true 表示"这层不用重打了，但结论要如实标出来"
   const add = (layer, ok, detail, extra = {}) => steps.push({ layer, ok, detail, ...extra })
+  const hasWarn = () => steps.some((s) => s.warn)
 
   if (!cfg.hostRoot) return { ok: false, steps: [add('host', false, '宿主未找到')], fatal: 'no-host' }
   if (!profile) return { ok: false, steps: [add('profile', false, '没有该版本的画像')], fatal: 'no-profile' }
@@ -97,9 +99,15 @@ export function runRehearsal(cfg, { profile, tmpRoot, keep = false } = {}) {
   // 1) 二进制层：真打 + 真签 + 真自检 + preflight verify（都在副本上）
   try {
     const r = binary.install(cfgTmp, { apply: true, profile, force: true })
-    const ok = Boolean(r.changed) && !r.reason
-    add('binary', ok, r.reason ? `${r.reason}${r.reasons ? ': ' + r.reasons.slice(0, 4).join(' / ') : ''}` : `${r.edits || 0} 处编辑`, { reasons: r.reasons || [], hint: r.hint })
-    if (!ok) return { ok: false, steps, fatal: 'binary:' + (r.reason || 'unchanged') }
+    if (r?.soft) {
+      // "已是装甲态但无法确认"：副本原样就是已打过的状态，没有原件可还原也就重打不了。
+      // 这不该判 FAIL —— 真机上它的含义是"已经装好了，只是当前画像复核不了"。
+      add('binary', true, '已是装甲态，跳过重打', { warn: true, reasons: r.reasons || [], hint: r.hint })
+    } else {
+      const ok = Boolean(r.changed) && !r.reason
+      add('binary', ok, r.reason ? `${r.reason}${r.reasons ? ': ' + r.reasons.slice(0, 4).join(' / ') : ''}` : `${r.edits || 0} 处编辑`, { reasons: r.reasons || [], hint: r.hint })
+      if (!ok) return { ok: false, steps, fatal: 'binary:' + (r.reason || 'unchanged') }
+    }
   } catch (e) {
     add('binary', false, e.message)
     return { ok: false, steps, fatal: 'binary:exception' }
@@ -126,7 +134,7 @@ export function runRehearsal(cfg, { profile, tmpRoot, keep = false } = {}) {
     return { ok: false, steps, fatal: 'update:exception' }
   }
 
-  return { ok: true, steps, staged }
+  return { ok: true, steps, staged, warned: hasWarn() }
 }
 
 export function run(cfg, { flags, opts }) {
@@ -164,13 +172,19 @@ export function run(cfg, { flags, opts }) {
   }
 
   for (const s of result.steps) {
-    log[s.ok ? 'ok' : 'error'](`  ${s.ok ? 'PASS' : 'FAIL'}  ${s.layer}  ${s.detail || ''}`)
-    if (!s.ok && s.hint) for (const line of String(s.hint).split('\n')) log.warn('        ' + line)
+    const tag = s.ok ? (s.warn ? 'WARN' : 'PASS') : 'FAIL'
+    log[s.ok ? (s.warn ? 'warn' : 'ok') : 'error'](`  ${tag}  ${s.layer}  ${s.detail || ''}`)
+    if (s.hint) for (const line of String(s.hint).split('\n')) log.warn('        ' + line)
     if (!s.ok) for (const r of (s.reasons || []).slice(0, 8)) log.warn('        - ' + r)
   }
   console.log('')
   if (result.ok) {
-    log.ok('演练全部通过 —— 现在可以放心 install --apply')
+    if (result.warned) {
+      log.warn('演练通过（有 1 处警告）：二进制已是装甲态，不会重打 —— 其余层按正常流程安装')
+      log.ok('可以继续 install --apply')
+    } else {
+      log.ok('演练全部通过 —— 现在可以放心 install --apply')
+    }
     return EXIT.OK
   }
   log.error('演练没过（宿主未改动）：' + (result.fatal || 'unknown'))

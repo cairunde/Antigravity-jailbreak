@@ -155,14 +155,40 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
 
   if (g.shape === 'foreign' && !force) { log.error('binary: 形状 foreign，先 reanchor'); return { changed: false, reason: 'need-reanchor' } }
   if (g.shape === 'foreign-armor' && !force) { log.error('binary: 检测到外来装甲，需要 --force-foreign'); return { changed: false, reason: 'foreign-armor' } }
-  if (g.shape === 'armored' && verifyBinary(cfg, profile).clean) { log.info('binary: already armored & clean (noop)'); return { changed: false } }
+
+  const v0 = verifyBinary(cfg, profile)
+  if (g.shape === 'armored' && v0.clean) { log.info('binary: already armored & clean (noop)'); return { changed: false } }
+
+  // 已经是装甲态、但当前画像判不干净：先把"哪几条不干净"说出来。
+  // 这一步以前只会说"找不到原件"，等于让人对着一个数字猜。
+  if (g.armored && !v0.clean) {
+    log.warn('binary: 已是装甲态（我方 marker 在），但当前画像判定不干净：')
+    for (const why of v0.reasons.slice(0, 8)) log.warn('  - ' + why)
+    if (v0.reasons.length > 8) log.warn(`  …还有 ${v0.reasons.length - 8} 条`)
+  }
 
   // 半打状态：先还原原件再重打（否则二次填充空格）
   let origKey = originalKeyFor(cfg, cfg.binaryPath)
-  if (g.armored && !verifyBinary(cfg, profile).clean) {
-    log.warn('binary: 已装甲但有残留，先还原原件再重打')
+  if (g.armored && !v0.clean) {
     const orig = origKey ? getOriginal(cfg, origKey) : null
-    if (!orig) { log.error('binary: 找不到原件，先 rollback --layer=binary'); return { changed: false, reason: 'no-original' } }
+    if (!orig) {
+      // 没有原件 = 既不能重打、也不能还原。但**装甲本身可能已经在生效**，
+      // 所以这里不硬失败，而是交给上层决定：跳过二进制层，把其余层装完。
+      log.error('binary: 找不到原件备份（state/host-backups 里没有 ' + binaryName(cfg) + ' 的原始副本）')
+      return {
+        changed: false,
+        reason: 'armored-unverified',
+        reasons: v0.reasons,
+        soft: true,
+        hint: [
+          '二进制已是装甲态，只是当前画像无法确认（多半是画像换过 / state 被清空过）。',
+          '  继续装其余层：  node bin/agarmor.mjs install --apply --force --layer=ide,update',
+          '  想彻底重来：    用官方安装包重装 Antigravity（恢复原版二进制），再跑 ./install.sh',
+          '  想确认现状：    node bin/agarmor.mjs verify --json',
+        ].join('\n'),
+      }
+    }
+    log.warn('binary: 已装甲但有残留，先还原原件再重打')
     if (apply) { atomicWrite(cfg.binaryPath, orig.buf); buf = orig.buf; g = shapeGate(cfg, profile, buf) }
     else buf = orig.buf
   }

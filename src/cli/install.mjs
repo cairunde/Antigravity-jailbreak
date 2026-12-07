@@ -28,6 +28,7 @@ export function run(cfg, { flags, opts }) {
   const prof = loadProfile(cfg)
   let pending = 0
   let blocked = 0
+  let warned = 0
   let worst = EXIT.OK
   const rows = []
 
@@ -105,13 +106,24 @@ export function run(cfg, { flags, opts }) {
       })
     if (r?.reason) {
       rows[rows.length - 1].blocked = r.reason
-      if (!['planned'].includes(r.reason)) { worst = Math.max(worst, EXIT.ACTION); blocked++ }
+      if (r?.soft) {
+        // 软失败：这一层现在是"装甲态但无法确认"，不该拖累其余层（asar 改道、冻结更新器照装）
+        rows[rows.length - 1].soft = true
+        warned++
+        worst = Math.max(worst, EXIT.ACTION)
+        log.warn(`${name}: 跳过（${r.reason}）`)
+        if (r.hint) for (const line of String(r.hint).split('\n')) log.warn('  ' + line)
+      } else if (!['planned'].includes(r.reason)) { worst = Math.max(worst, EXIT.ACTION); blocked++ }
     }
   }
 
-  if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, blocked, rows }, null, 2)); return (pending || blocked) && !flags.apply ? EXIT.ACTION : worst }
+  if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, blocked, warned, rows }, null, 2)); return (pending || blocked || warned) && !flags.apply ? EXIT.ACTION : worst }
   if (blocked) {
     log.warn(`${blocked} 层被卡住（见上面的 ERROR）—— 其余层已处理`)
+    return worst
+  }
+  if (warned) {
+    log.warn(`${warned} 层跳过（已是装甲态但无法确认）—— 其余层已处理；详见上面的提示`)
     return worst
   }
   if (!pending) { log.ok('全部已对齐'); return worst }

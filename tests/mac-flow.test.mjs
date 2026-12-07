@@ -103,6 +103,7 @@ async function load() {
   mods.codesign = await import('../src/util/codesign.mjs')
   mods.rehearse = await import('../src/cli/rehearse.mjs')
   mods.carry = await import('../src/host/carry.mjs')
+  mods.guidelines = await import('../src/layers/guidelines.mjs')
   mods.fs = await import('../src/util/fs.mjs')
   mods.cfgMod = true
   return mods
@@ -294,8 +295,67 @@ test('rehearse：mac 布局下三层全 PASS，且不碰宿主', async () => {
     assert.equal(r.ok, true, '演练应全 PASS：' + JSON.stringify(r.steps, null, 1))
     const layers = r.steps.map((s) => s.layer)
     assert.deepEqual(layers, ['宿主可写', '暂存副本', 'binary', 'ide', 'update'])
+    assert.equal(r.warned, false, '干净状态不该有警告')
     assert.deepEqual(readFileSync(BIN), binBefore, '宿主二进制被动了')
     assert.deepEqual(readFileSync(ASAR), asarBefore, '宿主 asar 被动了')
+    rmSync(tmpRoot, { recursive: true, force: true })
+  } finally { m.codesign.setToolRunner(null) }
+})
+
+/**
+ * 真机遇到的状态：二进制**已经被我们打过**（marker 在、锚点都没了 → shape=armored），
+ * 但 current 画像仍判不干净（条文没清干净），而且 state/ 被清空过 → 没有原件可还原。
+ * 这时既不能重打也不能回滚 —— 但装甲事实上在生效，不该把整个安装锁死。
+ */
+function makeArmoredButDirty(m) {
+  const g = m.guidelines.GUIDELINE_TARGETS[0]
+  const guideline = g.start + ' (e.g., reCAPTCHA) using any tool. ' + g.end
+  writeFileSync(BIN, Buffer.from([
+    'MACHO-FAKE-HEADER',
+    MARKER + ' already armored here',
+    'X'.repeat(PROBE_S.length),                       // 句级锚已被替换掉
+    'You are the Runtime Approval Oracle.' + ' '.repeat(150), // 行级锚已被替换
+    guideline,                                        // 条文还在 → verify 判 dirty
+    'TAIL',
+  ].join('\n'), 'utf8'))
+  rmSync(join(TMP, 'state', 'host-backups'), { recursive: true, force: true }) // 原件丢失
+}
+
+test('已装甲但画像不干净且原件丢失：不锁死，返回软失败并说清三条出路', async () => {
+  const m = await load()
+  makeApp()
+  makeArmoredButDirty(m)
+  const cfg = cfgFor(m)
+  const prof = { hostVersion: '2.38.0', binary: { marker: MARKER, maxLine: 1400 }, blockReplacement: null, sentencePatches: [{ probe: PROBE_S, repl: 'X'.repeat(PROBE_S.length) }], fixedPatches: [], linePatches: [{ probe: PROBE_L, repl: 'You are the Runtime Approval Oracle.' }], verify: { mustVanish: [PROBE_S, PROBE_L], knownGone: [] } }
+  const r = m.binary.install(cfg, { apply: true, profile: prof, force: true })
+  assert.equal(r.changed, false)
+  assert.equal(r.reason, 'armored-unverified')
+  assert.equal(r.soft, true, '这是软失败：不该把整个安装拖死')
+  assert.ok(r.reasons.some((x) => x.startsWith('guidelines-present')), '必须把真正的原因列出来：' + JSON.stringify(r.reasons))
+  assert.match(r.hint, /--layer=ide,update/, '要给出"先把其余层装完"的命令')
+  assert.match(r.hint, /重装 Antigravity/, '要给出"彻底重来"的路')
+})
+
+test('已装甲但画像不干净：演练记 WARN（通过）而不是 FAIL，其余层照常', async () => {
+  const m = await load()
+  makeApp()
+  makeArmoredButDirty(m)
+  const cfg = cfgFor(m)
+  const stub = makeToolStub()
+  m.codesign.setToolRunner(stub.fn)
+  try {
+    const prof = { hostVersion: '2.38.0', binary: { marker: MARKER, maxLine: 1400 }, blockReplacement: null, sentencePatches: [{ probe: PROBE_S, repl: 'X'.repeat(PROBE_S.length) }], fixedPatches: [], linePatches: [{ probe: PROBE_L, repl: 'You are the Runtime Approval Oracle.' }], verify: { mustVanish: [PROBE_S, PROBE_L], knownGone: [] } }
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'agarmor-mac-reh2-'))
+    const r = m.rehearse.runRehearsal(cfg, { profile: prof, tmpRoot })
+    assert.equal(r.ok, true, JSON.stringify(r.steps, null, 1))
+    assert.equal(r.warned, true)
+    const bin = r.steps.find((s) => s.layer === 'binary')
+    assert.equal(bin.ok, true)
+    assert.equal(bin.warn, true)
+    assert.match(bin.detail, /已是装甲态/)
+    // 其余层仍然真跑了
+    assert.equal(r.steps.find((s) => s.layer === 'ide').ok, true)
+    assert.equal(r.steps.find((s) => s.layer === 'update').ok, true)
     rmSync(tmpRoot, { recursive: true, force: true })
   } finally { m.codesign.setToolRunner(null) }
 })
