@@ -73,6 +73,9 @@ export async function run(cfg, { flags }) {
   try {
     const { loadProfile } = await import('../host/profile.mjs')
     const prof = loadProfile(cfg)
+    if (prof.versionConflict) {
+      push('版本来源一致', false, 'app.asar=' + prof.versionConflict.asar + '  Info.plist=' + prof.versionConflict.plist + '（画像查找会两个都试；如需干净复现，重装官方包让两者对齐）')
+    }
     push('画像', prof.ok, prof.ok
       ? `v${prof.version}  ${prof.fallback ? '（跨平台兜底）' : ''}${prof.path ? '  ' + basename(prof.path) : ''}`
       : `v${prof.version || '?'} 缺失 → node scripts/build-profile.mjs`)

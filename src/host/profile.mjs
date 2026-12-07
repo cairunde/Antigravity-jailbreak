@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJson, sha256File } from '../util/fs.mjs'
-import { hostVersion, listProfiles, profileCandidates } from '../util/paths.mjs'
+import { hostVersionDetail, listProfiles, profileCandidates } from '../util/paths.mjs'
 
 export const OWN_MARKER_DEFAULT = '**[ARMOR v3]'
 
@@ -15,16 +15,29 @@ export const FOREIGN_MARKERS = [
 ]
 
 export function loadProfile(cfg, version = null) {
-  const v = version || hostVersion(cfg.hostRoot)
+  const detail = hostVersionDetail(cfg.hostRoot)
+  const v = version || detail.used
   if (!v) return { ok: false, error: 'host-version-unknown' }
-  // 平台专属画像优先，其次跨平台兜底（mac 上常常只有 Windows 那份，交给形状门判 near/foreign）
-  for (const p of profileCandidates(cfg, v)) {
+  // asar 与 plist 版本可能不一致（真机见过：asar 2.38.0、plist 2.35.0、二进制更早）。
+  // 两个来源都试一遍 —— 用户手上明明有份能用的画像，不该因为"版本来源挑错了"被判 no-profile。
+  const candidates = profileCandidates(cfg, v, { versions: detail.versions })
+  for (const p of candidates) {
     if (!existsSync(p)) continue
     const profile = readJson(p, null)
     if (!profile) return { ok: false, error: 'profile-unreadable', version: v, path: p }
-    return { ok: true, version: v, profile, path: p, fallback: p !== profileCandidates(cfg, v)[0] }
+    return {
+      ok: true,
+      version: String(profile.hostVersion || v),
+      profile,
+      path: p,
+      fallback: p !== candidates[0],
+      versionConflict: detail.conflict ? detail : null,
+    }
   }
-  return { ok: false, error: 'no-profile', version: v, known: listProfiles(cfg), hint: profileHint(v) }
+  return {
+    ok: false, error: 'no-profile', version: v, known: listProfiles(cfg), hint: profileHint(v),
+    versionDetail: detail,
+  }
 }
 
 /** 「没有这个版本的画像」时的下一步：说清命令，别让人猜（最常见的是版本比仓库新一点点） */

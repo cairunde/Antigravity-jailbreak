@@ -31,6 +31,10 @@ export function run(cfg, { flags, opts }) {
   let worst = EXIT.OK
   const rows = []
 
+  if (prof.ok && prof.versionConflict) {
+    log.warn('版本来源不一致：app.asar=' + prof.versionConflict.asar + '  Info.plist=' + prof.versionConflict.plist)
+    log.warn('  画像按 ' + prof.version + ' 选用，asar 层按它自己的版本校验（重打包不许改版本）')
+  }
   // 多份安装（/Applications + ~/Applications）时先说清这次改哪一份、为什么
   const hostNote = describeHostChoice(cfg)
   if (hostNote) for (const line of hostNote.split('\n')) log.warn(line)

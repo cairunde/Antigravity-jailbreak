@@ -173,10 +173,17 @@ export function asarVersion(asarPath) {
     if (buf.readUInt32LE(0) !== 4) return null
     const jsonLen = buf.readUInt32LE(12)
     const header = JSON.parse(buf.subarray(16, 16 + jsonLen).toString('utf8'))
-    const node = header.files['package.json']
-    if (!node || node.unpacked) return null
+    // 两种键形都见得到；顺便认 unpacked（那时内容在 app.asar.unpacked/package.json）
+    const node = header.files['package.json'] || header.files['/package.json']
+    if (!node) return null
+    if (node.unpacked) {
+      const p = join(dirname(asarPath), 'app.asar.unpacked', 'package.json')
+      return readJson(p, null)?.version ?? null
+    }
     const start = 8 + buf.readUInt32LE(4) + Number(node.offset)
-    return JSON.parse(buf.subarray(start, start + Number(node.size)).toString('utf8')).version ?? null
+    const text = buf.subarray(start, start + Number(node.size)).toString('utf8')
+    // package.json 若带 BOM，裸 JSON.parse 会抛 → 整条 version 探测变成 null（真机踩过）
+    return JSON.parse(text.replace(/^\uFEFF/, '')).version ?? null
   } catch { return null }
 }
 
@@ -189,10 +196,26 @@ export function plistVersion(appPath) {
   } catch { return null }
 }
 
-export const hostVersion = (hostRoot) =>
-  hostRoot && existsSync(join(hostRoot, hostLayout().asar))
-    ? (asarVersion(join(hostRoot, hostLayout().asar)) || (isMac ? plistVersion(hostRoot) : null))
-    : null
+/**
+ * 宿主版本：两个来源，两边都可能对、也可能互相矛盾。
+ *
+ *  - `app.asar` 里 package.json 的 version：JS 包的版本（Electron 的部分）
+ *  - `Info.plist` 的 CFBundleShortVersionString：包本身的版本
+ *
+ * 真机上见过两者不一致（asar 已 2.38.0、plist 还写着 2.35.0，二进制是更早的构建）。
+ * 这时候不能默默挑一个：画像命名要用 asar 那份（它跟着内容走），查找画像则两份都试，
+ * 否则用户手上明明有一份能用的画像却被告知 no-profile。
+ */
+export function hostVersionDetail(hostRoot) {
+  if (!hostRoot) return { asar: null, plist: null, used: null, conflict: false, versions: [] }
+  const asarPath = join(hostRoot, hostLayout().asar)
+  const asar = existsSync(asarPath) ? asarVersion(asarPath) : null
+  const plist = isMac ? plistVersion(hostRoot) : null
+  const versions = [asar, plist].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i)
+  return { asar, plist, used: asar || plist, conflict: Boolean(asar && plist && asar !== plist), versions }
+}
+
+export const hostVersion = (hostRoot) => hostVersionDetail(hostRoot).used
 
 export function listProfiles(cfg) {
   if (!existsSync(cfg.profileDir)) return []
@@ -213,10 +236,14 @@ export function profileKey(cfg, version, plat = PLATFORM, arch = process.arch) {
 
 export const profilePath = (cfg, version) => join(cfg.profileDir, profileKey(cfg, version), 'profile.json')
 
-/** 读画像时的候选顺序：平台专属 → 裸版本号（跨平台兜底，交给形状门判 near/foreign） */
-export function profileCandidates(cfg, version) {
-  const out = [profilePath(cfg, version)]
-  if (isMac) out.push(join(cfg.profileDir, String(version), 'profile.json'))
+/** 读画像时的候选顺序：版本（asar 优先、plist 兜底）× 平台专属 → 裸版本号 */
+export function profileCandidates(cfg, version, { versions = [] } = {}) {
+  const all = [version, ...versions].filter(Boolean).map(String)
+  const out = []
+  for (const v of [...new Set(all)]) {
+    out.push(profilePath(cfg, v)) // mac 上是 <版本>-macos-<arch>
+    if (isMac) out.push(join(cfg.profileDir, v, 'profile.json'))
+  }
   return [...new Set(out)]
 }
 

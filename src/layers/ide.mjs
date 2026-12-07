@@ -1,6 +1,7 @@
 // L3 asar 层：常量重写 + 重打包（永远从 .armor-orig 原件起算）
 import { existsSync, readFileSync, renameSync, copyFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { asarVersion } from '../util/paths.mjs'
 import { atomicWrite, copyAtomic } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
 import { openAsar, readEntry } from '../host/asar/read.mjs'
@@ -55,6 +56,7 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     return { changed: false, reason: 'missing-original-backup' }
   }
   const asar = openAsar(src.path)
+  const sourceVersion = asarVersion(src.path)
   assertCanPack(asar)
   const spec = profile?.asar?.defaultsModule || {}
   const loc = locateDefaultsModule(asar, spec)
@@ -90,7 +92,9 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     // 演练时会把 cfg.unpackedDir 指到宿主那份（只读），免得复制几百 MB
     unpackedDir: cfg.unpackedDir || join(dirname(cfg.asarPath), 'app.asar.unpacked'),
     overrides,
-    expectVersion: profile?.hostVersion || null,
+    // 用**源 asar 自己的版本**做"重打包不许改版本"的校验。
+    // 拿画像版本比是错的：真机上见过 asar 2.38.0 + 画像 2.35.0（plist 还是 2.35），会假报 version-changed。
+    expectVersion: sourceVersion,
   })
   if (!v.ok) {
     log.error('ide: 宿主口径自检不过 —— ' + v.reasons.join(', '))
@@ -107,7 +111,8 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     renameSync(tmp, cfg.asarPath)
     log.ok('ide: 已写入 app.asar（原件 ' + cfg.asarOrigPath + '）')
     // macOS：Resources 是包封印的一部分，改完必须重签，否则 Gatekeeper/更新器可能拒认
-    if (isMac) {
+    // 演练时临时目录里没有真 bundle：跳过，别报"重签失败 bundle-missing"制造噪音
+    if (isMac && !cfg.rehearsal) {
       const rg = resignBundle(cfg.appBundlePath, { why: 'ide' })
       log[rg.ok ? 'ok' : 'warn']('ide: ' + (rg.ok ? '整包已重签（ad-hoc）' : '重签失败 ' + (rg.error || rg.reason) + (rg.hint ? '\n  ' + rg.hint : '')))
     }
@@ -118,7 +123,7 @@ export function install(cfg, { apply = false, profile = null } = {}) {
       copyFileSync(tmp, cfg.asarPath)
       rmSync(tmp, { force: true })
       log.ok('ide: 已覆盖写入 app.asar')
-      if (isMac) {
+      if (isMac && !cfg.rehearsal) {
         const rg = resignBundle(cfg.appBundlePath, { why: 'ide-copy' })
         if (!rg.ok) log.warn('ide: 重签失败 ' + (rg.error || rg.reason))
       }
@@ -141,7 +146,7 @@ export function rollback(cfg) {
     try { copyFileSync(cfg.asarOrigPath, cfg.asarPath) }
     catch (e) { return { restored: false, reason: 'locked:' + e.code } }
   }
-  if (isMac) {
+  if (isMac && !cfg.rehearsal) {
     const rg = resignBundle(cfg.appBundlePath, { why: 'ide-rollback' })
     if (!rg.ok) log.warn('ide: 还原后重签失败 ' + (rg.error || rg.reason))
   }

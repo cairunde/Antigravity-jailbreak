@@ -305,7 +305,7 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   }
   writeStamp(cfg, { layers: { binary: { hash: sha256(out), version: profile.hostVersion } } })
   log.ok('binary: verify clean')
-  if (isMac) {
+  if (isMac && !cfg.rehearsal) {
     const sv = verifySignature(cfg.appBundlePath, { deep: true })
     if (!sv.ok) log.warn('binary: 签名校验没过（应用可能被 Gatekeeper 拦）—— ' + (sv.err || '').slice(0, 200))
   }
