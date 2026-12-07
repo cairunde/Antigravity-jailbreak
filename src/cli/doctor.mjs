@@ -53,6 +53,11 @@ export async function run(cfg, { flags }) {
 
   push('node>=20', Number(process.versions.node.split('.')[0]) >= 20, process.versions.node)
   push('宿主目录', Boolean(cfg.hostRoot), cfg.hostRoot || '未找到')
+  if (cfg.hostChoice?.many) {
+    const others = cfg.hostChoice.candidates.filter((p) => p !== cfg.hostChoice.root)
+    push('宿主份数', true, cfg.hostChoice.candidates.length + ' 份，本次用 ' + cfg.hostChoice.root + '（' + cfg.hostChoice.why + '）' +
+      '\n  其余：' + others.join('  '))
+  }
   push(cfg.hostBinaryRel ? basename(cfg.hostBinaryRel) : (isMac ? 'language_server_macos_*' : 'language_server.exe'),
     existsSync(cfg.binaryPath || ''),
     cfg.binaryPath || (isMac ? '未探测到（应在 Contents/Resources/bin/ 下）' : '未找到（应在 resources/bin/ 下）'))

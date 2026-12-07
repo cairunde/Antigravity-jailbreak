@@ -120,8 +120,11 @@ export async function install(argv = []) {
   const bundle = probe.appBundle || probe.root || ''
   const coverage = probe.binary?.coverage == null ? 0 : probe.binary.coverage * 100
   const shape = probe.binary?.shape || 'none'
+  // 之后每条命令都钉死在同一份宿主上：机器上可能同时有 /Applications 与 ~/Applications，
+  // 每条命令各自探测就可能各挑一份（改 A、验 B），这是最难查的一类假绿灯。
+  if (!appArgs.length && bundle) appArgs.push('--app=' + bundle)
   info(`[*] 检测到 Antigravity ${probe.version}（${probe.platform}）`)
-  info('[*] 安装位置：' + (bundle || '?'))
+  info('[*] 本次只动这一份：' + (bundle || '?'))
   info(`[*] 二进制锚点覆盖：${coverage.toFixed(1)}%（形状 ${shape}）`)
   if (probe.profileFallback) {
     warn('[*] 该平台没有专属画像，暂用跨平台那份（形状门会判 near/foreign）')

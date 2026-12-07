@@ -78,6 +78,27 @@ export function looksLikeHost(dir, plat = PLATFORM) {
   )
 }
 
+/**
+ * 机器上到底有几份宿主。
+ *
+ * mac 上很容易出现两份：官方装在 /Applications（归 root、受 App 管理保护），
+ * 用户又按提示复制了一份到 ~/Applications（可写）。只按"第一个命中的路径"选，
+ * 结果就是对着不能写的那份反复失败 —— 而失败信息看起来像权限问题，不像选错目标。
+ */
+export function hostCandidates(plat = PLATFORM, env = process.env, home = HOME) {
+  const L = hostLayout(plat, env, home)
+  const seen = new Set()
+  const out = []
+  for (const r of L.roots) {
+    if (!r) continue
+    const key = r.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (looksLikeHost(r, plat)) out.push(r)
+  }
+  return out
+}
+
 const archHint = (arch = process.arch) =>
   arch === 'arm64' ? /(arm64|aarch64|_arm$|_arm[._-])/i : /(x64|x86_64|amd64|intel)/i
 

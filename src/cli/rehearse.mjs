@@ -17,6 +17,7 @@ import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
 import { isMac } from '../util/platform.mjs'
+import { describeHostChoice } from '../util/paths.mjs'
 import { writeProbe } from '../util/macperm.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as ide from '../layers/ide.mjs'
@@ -144,6 +145,8 @@ export function run(cfg, { flags, opts }) {
   const tmpRoot = join(cfg.stateDir, 'rehearsal', stamp)
   mkdirSync(tmpRoot, { recursive: true })
   log.info(`演练开始（临时副本：${tmpRoot}）—— 不会改动宿主`)
+  const hostNote = describeHostChoice(cfg)
+  if (hostNote) for (const line of hostNote.split('\n')) log.warn(line)
 
   let result
   try {

@@ -4,8 +4,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readJson } from '../util/fs.mjs'
 import { findHostRoot } from './hostfind.mjs'
+import { writeProbe } from './macperm.mjs'
 import {
-  PLATFORM, isMac, HOME, hostLayout, looksLikeHost, platformTag, resolveBinaryRel,
+  PLATFORM, isMac, HOME, hostLayout, hostCandidates, looksLikeHost, platformTag, resolveBinaryRel,
 } from './platform.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -66,6 +67,47 @@ export function mergeDeep(base, over) {
   return out
 }
 
+/**
+ * 多份安装时选哪一份。纯函数（可写性由调用方注入），规则按可预测性排序：
+ *
+ *  1) 只有一份 → 用它
+ *  2) 有一份已经装过（存在 app.asar.armor-orig）→ 用它（别把已装的丢下，去改另一份）
+ *  3) 只有一份可写 → 用它（对着不能写的那份反复失败，是最没意义的返工）
+ *  4) 都不满足 → 用偏好（探测结果）/第一份，由调用方把候选列给用户选
+ */
+export function chooseHost(preferred = null, candidates = [], { isWritable = () => false } = {}) {
+  const list = (candidates || []).filter(Boolean)
+  const many = list.length > 1
+  if (!list.length) return { root: preferred || null, why: 'none', candidates: list, many }
+  if (!many) return { root: preferred || list[0], why: 'single', candidates: list, many }
+  if (preferred && !list.includes(preferred)) {
+    // 显式指定的那份不在候选里：尊重显式（调用方已判过它像宿主）
+    return { root: preferred, why: 'explicit', candidates: list, many }
+  }
+  const armed = list.filter((p) => isWritable.armed ? isWritable.armed(p) : false)
+  if (armed.length === 1) return { root: armed[0], why: 'already-armed', candidates: list, many }
+  const w = list.filter((p) => { try { return isWritable(p) } catch { return false } })
+  if (w.length === 1) return { root: w[0], why: 'only-writable', candidates: list, many }
+  return { root: preferred || list[0], why: 'first', candidates: list, many }
+}
+
+/** 多份安装时要说清的话；只有一份时返回 null */
+export function describeHostChoice(cfg) {
+  const c = cfg.hostChoice
+  if (!c || !c.many) return null
+  const lines = [`机器上有 ${c.candidates.length} 份 Antigravity，本次用：${c.root}`]
+  for (const p of c.candidates) lines.push(`  ${p === c.root ? '→' : ' '} ${p}`)
+  const reason = {
+    'already-armed': '（这份已经装过装甲，优先继续用它）',
+    'only-writable': '（只有这份可写；另一份在 /Applications，需要「App 管理」授权）',
+    explicit: '（--app 显式指定）',
+    first: '（按默认顺序取第一份；不改别的那份，想换用 --app 指定）',
+  }[c.why] || ''
+  lines.push(reason)
+  lines.push(`  想换：node bin/agarmor.mjs <命令> --app="<上面某个路径>"`)
+  return lines.join('\n')
+}
+
 export function loadConfig(override = null) {
   const user = readJson(join(ROOT, 'agarmor.config.json'), {}) || {}
   const cfg = mergeDeep(DEFAULTS, user)
@@ -90,6 +132,16 @@ export function loadConfig(override = null) {
     if (found.root) { cfg.hostRoot = found.root; cfg.hostFoundBy = found.how }
   }
   cfg.hostLayout = LAYOUT
+
+  // 机器上可能有多份（/Applications + ~/Applications）。别闷头选第一个：
+  // 对着不能写的那份反复失败，用户看到的是"权限问题"，其实是选错了目标。
+  const candidates = hostCandidates()
+  const isWritable = (p) => { try { return writeProbe(join(p, LAYOUT.resources)).ok } catch { return false } }
+  isWritable.armed = (p) => existsSync(join(p, LAYOUT.asar + '.armor-orig'))
+  const choice = chooseHost(cfg.hostRoot, candidates, { isWritable })
+  if (choice.root) cfg.hostRoot = choice.root
+  cfg.hostChoice = { ...choice, preferred: cfg.hostRoot }
+
   cfg.appBundlePath = cfg.hostRoot && isMac ? cfg.hostRoot : null
 
   // 二进制相对路径：mac 必须先探测（language_server_macos_arm / _x64），探测不到就是 null

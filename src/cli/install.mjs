@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
+import { describeHostChoice } from '../util/paths.mjs'
 import { isHostRunning } from '../util/platform.mjs'
 import { writeProbe } from '../util/macperm.mjs'
 import * as baseline from '../layers/baseline.mjs'
@@ -29,6 +30,10 @@ export function run(cfg, { flags, opts }) {
   let blocked = 0
   let worst = EXIT.OK
   const rows = []
+
+  // 多份安装（/Applications + ~/Applications）时先说清这次改哪一份、为什么
+  const hostNote = describeHostChoice(cfg)
+  if (hostNote) for (const line of hostNote.split('\n')) log.warn(line)
 
   // 可写性只测一次（同一轮里 binary/ide 在同一个包内）
   let writeGateCache = null
