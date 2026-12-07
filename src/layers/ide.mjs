@@ -17,7 +17,7 @@ const localBase = (cfg) => `http://127.0.0.1:${cfg.divert.port}`
 
 export function status(cfg, profile) {
   if (!cfg.asarPath || !existsSync(cfg.asarPath)) return { layer: 'ide', pending: 1, notes: ['asar-missing'] }
-  const hasOrig = existsSync(cfg.asarOrigPath)
+  const hasOrig = Boolean(cfg.asarOrigPath) && existsSync(cfg.asarOrigPath)
   let asar
   try { asar = openAsar(cfg.asarPath) } catch (e) { return { layer: 'ide', pending: 1, notes: ['unreadable:' + e.message] } }
   const spec = profile?.asar?.defaultsModule || {}
@@ -139,7 +139,7 @@ export function install(cfg, { apply = false, profile = null } = {}) {
 }
 
 export function rollback(cfg) {
-  if (!existsSync(cfg.asarOrigPath)) return { restored: false, reason: 'no-original-backup' }
+  if (!cfg.asarOrigPath || !existsSync(cfg.asarOrigPath)) return { restored: false, reason: 'no-original-backup' }
   // 运行中的 Electron 占着 asar：rename 会 EPERM，退回覆盖写
   try { copyAtomic(cfg.asarOrigPath, cfg.asarPath) }
   catch {

@@ -8,11 +8,13 @@ import { execFileSync, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 
-export const PLATFORM = process.platform
+// AGARMOR_PLATFORM / AGARMOR_HOME 只给测试与诊断用：让 mac 分支能在别的机器上被真正跑到。
+// 正常使用时两个都不设，行为与 process.platform 完全一致。
+export const PLATFORM = process.env.AGARMOR_PLATFORM || process.platform
 export const isWin = PLATFORM === 'win32'
 export const isMac = PLATFORM === 'darwin'
 export const isLinux = !isWin && !isMac
-export const HOME = homedir()
+export const HOME = process.env.AGARMOR_HOME || homedir()
 
 export const MAC_BUNDLE = 'Antigravity.app'
 export const WIN_BINARY = 'language_server.exe'

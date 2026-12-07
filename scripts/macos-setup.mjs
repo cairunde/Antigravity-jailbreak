@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { writeProbe } from '../src/util/macperm.mjs'
+import { PLATFORM, isMac } from '../src/util/platform.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const KIT = resolve(HERE, '..')
@@ -95,8 +96,8 @@ export async function install(argv = []) {
 
   banner('无限N代-反重力 · 安装（macOS）')
 
-  if (process.platform !== 'darwin') {
-    bad(`[×] 这不是 macOS（${process.platform}）。`)
+  if (!isMac) {
+    bad(`[×] 这不是 macOS（${PLATFORM}）。`)
     warn('    Windows 请用 安装.cmd；Linux 暂不支持。')
     return 2
   }
@@ -242,6 +243,7 @@ export async function install(argv = []) {
   } else {
     await sleep(5000)
   }
+  checkRunningBundle(bundle)
 
   const vcode = run(['verify', ...appArgs]).code
   let bcode = 1
@@ -284,6 +286,30 @@ function batchHint(w) {
   bad(`[!] 宿主目录不可写（${w.code}）`)
   if (w.message) warn('    ' + w.message)
   if (w.hint) for (const line of String(w.hint).split('\n')) say(line)
+}
+
+/**
+ * 起完之后确认"跑的是不是刚装的那份"。
+ *
+ * 机器上常有 /Applications 与 ~/Applications 两份，Dock 图标点开的是哪份不确定；
+ * 装 A 起 B 的症状是"verify 全绿、界面毫无变化"，非常难查。这一步把它变成一句明确的话。
+ */
+function checkRunningBundle(bundle) {
+  if (!bundle) return true
+  try {
+    const r = spawnSync('ps', ['-Ao', 'command='], { encoding: 'utf8', timeout: 10000 })
+    const self = String(bundle).replace(/[\\/]+$/, '')
+    const lines = String(r.stdout || '').split('\n').filter((l) => /MacOS[\\/]Antigravity(\s|$)/.test(l.trim()))
+    if (!lines.length) { dim('[*] 没查到 Antigravity 进程（可能还在启动）—— 起来了用 agarmor status 看'); return true }
+    if (lines.some((l) => l.includes(self + '/Contents/MacOS/Antigravity'))) {
+      info('[*] 运行中的正是被改的这一份：' + self)
+      return true
+    }
+    bad('[×] 现在跑的**不是**刚装的这一份，界面不会有变化：')
+    for (const l of lines.slice(0, 3)) warn('    ' + l.trim())
+    warn('    用 node bin/agarmor.mjs app start 启动被改的那份；别点 Dock 图标（它可能指向另一份）。')
+    return false
+  } catch { return true }
 }
 
 /* ── verify ─────────────────────────────────────────────────────────── */

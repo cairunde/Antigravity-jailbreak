@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { loadProfile } from '../host/profile.mjs'
 import { verifyBinary } from '../host/verify.mjs'
 import { planEdits } from '../host/anchors.mjs'
+import { isMac } from '../util/platform.mjs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 
@@ -22,7 +23,7 @@ export async function run(cfg, { flags, opts }) {
     out.layers.binary = verifyBinary(cfg, prof.profile, { planned })
     // macOS：codesign 会追加签名 blob / 改 Mach-O 头部，文件长度与"未签名原件 + 计划"不再可比。
     // 所以这里刻意不做字节级对比（install 在**替换前**已用内存产物验过等长与"只动计划内"）。
-    if (process.platform === 'darwin') {
+    if (isMac) {
       out.layers.binary.note = 'macOS：签名会改文件长度，字节级对比跳过（marker / mustVanish / 条文仍全查）'
     }
   }

@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
-import { HOME, isMac, isWin } from './platform.mjs'
+import { HOME, PLATFORM, isMac, isWin } from './platform.mjs'
 import { atomicWrite, ensureDir } from './fs.mjs'
 import { log } from './log.mjs'
 
@@ -62,7 +62,7 @@ function launchctl(args) {
 }
 
 export function status({ home = HOME } = {}) {
-  if (!isMac) return { platform: process.platform, supported: false, installed: false }
+  if (!isMac) return { platform: PLATFORM, supported: false, installed: false }
   const p = plistPath(home)
   const installed = existsSync(p)
   let loaded = false

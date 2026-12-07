@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJson, sha256File } from '../util/fs.mjs'
-import { hostVersionDetail, listProfiles, profileCandidates } from '../util/paths.mjs'
+import { hostVersion, hostVersionDetail, listProfiles, profileCandidates } from '../util/paths.mjs'
 
 export const OWN_MARKER_DEFAULT = '**[ARMOR v3]'
 

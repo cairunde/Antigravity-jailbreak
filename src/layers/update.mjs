@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { atomicWrite, copyAtomic, readText } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
 import {
-  isMac, hostsPath as platformHostsPath, setReadonly as platformSetReadonly, updaterPendingDirs,
+  isMac, hostLayout, hostsPath as platformHostsPath, setReadonly as platformSetReadonly, updaterPendingDirs,
 } from '../util/platform.mjs'
 
 export const FROZEN_URL = 'http://127.0.0.1:1/manifest/'
@@ -18,7 +18,7 @@ const FROZEN_RE = /^url:\s*http:\/\/127\.0\.0\.1/m
 const UPDATE_DOMAIN = 'antigravity-hub-auto-updater-974169037036.us-central1.run.app'
 const HOSTS_MARK = '# AG-ARMOR freeze'
 
-export const ymlPath = (cfg) => cfg.updateYmlPath || join(cfg.hostRoot || '', 'resources', 'app-update.yml')
+export const ymlPath = (cfg) => cfg.updateYmlPath || join(cfg.hostRoot || '', (cfg.hostLayout || hostLayout()).updateYml)
 const pristinePath = (cfg) => join(cfg.stateDir, 'update-freeze-PRISTINE', 'app-update.yml.orig')
 const pendingDirs = () => updaterPendingDirs()
 

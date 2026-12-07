@@ -9,13 +9,45 @@
 //
 // 重签是 ad-hoc（-s -），不需要开发者证书，也不需要 sudo（前提是文件本人可写）。
 // 代价：签名不再是 Google 的，凡是对「签名身份」较真的地方（公证、部分 MDM）会不一样。
-import { existsSync, openSync, closeSync, rmSync } from 'node:fs'
+import { existsSync, openSync, closeSync, rmSync, readFileSync, writeFileSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { isMac as platformIsMac } from './platform.mjs'
 
 export const CODESIGN = '/usr/bin/codesign'
 export const XATTR = '/usr/bin/xattr'
 
-const isMac = process.platform === 'darwin'
+const isMac = platformIsMac
+
+/**
+ * 工具命令解析：默认走绝对路径；`AGARMOR_CODESIGN_CMD` / `AGARMOR_XATTR_CMD`
+ * 可以用 JSON 数组覆盖（例如 ["node","/tmp/stub.mjs"]）。
+ *
+ * 存在的唯一理由：让**子进程**也能用假工具，从而在这台机器上把 `install --apply`
+ * 这条 CLI 全链路跑通；否则 mac 分支只能靠使用者在真机上撞。
+ */
+export function resolveTool(bin, args, env = process.env) {
+  const key = bin.endsWith('codesign') ? 'AGARMOR_CODESIGN_CMD'
+    : bin.endsWith('xattr') ? 'AGARMOR_XATTR_CMD'
+      : bin.endsWith('plutil') ? 'AGARMOR_PLUTIL_CMD' : null
+  const raw = key ? env[key] : null
+  if (!raw) return { cmd: bin, argv: args }
+  try {
+    const parts = JSON.parse(raw)
+    if (Array.isArray(parts) && parts.length) return { cmd: parts[0], argv: [...parts.slice(1), ...args] }
+  } catch { /* 写坏了就当没设 */ }
+  return { cmd: bin, argv: args }
+}
+
+let runner = (bin, args, opts = {}) => {
+  const t = resolveTool(bin, args)
+  return spawnSync(t.cmd, t.argv, { encoding: 'utf8', timeout: opts.timeoutMs ?? 180000 })
+}
+
+export function setToolRunner(fn) {
+  const prev = runner
+  runner = typeof fn === 'function' ? fn : prev
+  return prev
+}
 
 /** Mach-O 魔数（含 FAT 与字节序两种） */
 const MACHO_MAGIC = new Set([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca])
@@ -26,13 +58,13 @@ export function isMachO(buf) {
 }
 
 function run(bin, args, { timeoutMs = 180000 } = {}) {
-  const r = spawnSync(bin, args, { encoding: 'utf8', timeout: timeoutMs })
+  const r = runner(bin, args, { timeoutMs })
   return {
     ok: r.status === 0,
     status: r.status,
     out: String(r.stdout || '').trim(),
     err: String(r.stderr || '').trim(),
-    error: r.error ? r.error.message : null,
+    error: r.error ? (r.error.message || String(r.error)) : null,
   }
 }
 

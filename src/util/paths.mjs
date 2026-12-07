@@ -115,9 +115,11 @@ export function loadConfig(override = null) {
   const d = cfg.divert || (cfg.divert = {})
   if (!d.upstream || !/^https?:\/\//.test(String(d.upstream))) d.upstream = DEFAULTS.divert.upstream
   if (!d.apiUpstream || !/^https?:\/\//.test(String(d.apiUpstream))) d.apiUpstream = DEFAULTS.divert.apiUpstream
-  cfg.stateDir = join(ROOT, 'state')
-  cfg.logDir = join(ROOT, 'logs')
-  cfg.profileDir = join(ROOT, 'profiles', 'hosts')
+  // 目录可被环境变量改道：测试要能在不碰真实 state/ 与 profiles/ 的前提下跑完整 CLI，
+  // 用户也真的会把画像放到别处（多机共用一份）。默认行为不变。
+  cfg.stateDir = process.env.AGARMOR_STATE_DIR || join(ROOT, 'state')
+  cfg.logDir = process.env.AGARMOR_LOG_DIR || join(ROOT, 'logs')
+  cfg.profileDir = process.env.AGARMOR_PROFILE_DIR || join(ROOT, 'profiles', 'hosts')
   cfg.assetsDir = join(ROOT, 'assets')
   cfg.backupDir = join(cfg.stateDir, 'host-backups')
   cfg.captureDir = join(cfg.stateDir, 'capture')
@@ -204,7 +206,12 @@ export function plistVersion(appPath) {
   if (!isMac) return null
   try {
     const { execFileSync } = require_cp()
-    const out = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', p], {
+    // AGARMOR_PLUTIL_CMD 与 codesign 的同类钩子，让测试能在没有 /usr/bin/plutil 的机器上验证这条分支
+    let cmd = '/usr/bin/plutil'
+    let argv0 = []
+    const raw = process.env.AGARMOR_PLUTIL_CMD
+    if (raw) { try { const parts = JSON.parse(raw); if (Array.isArray(parts) && parts.length) { cmd = parts[0]; argv0 = parts.slice(1) } } catch { /* 忽略 */ } }
+    const out = execFileSync(cmd, [...argv0, '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', p], {
       encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
     return out || null

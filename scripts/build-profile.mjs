@@ -9,10 +9,11 @@
 // 记录块补丁在这份二进制上放不放得下、核对 asar defaults 模块是否还能定位。
 // 不做的事：不重锚（那是 reanchor）、不写宿主。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { loadConfig, profilePath, ROOT, hostVersion } from '../src/util/paths.mjs'
 import { ensureDir, readJson, sha256, writeJson } from '../src/util/fs.mjs'
 import { carryTable, compareVersion } from '../src/host/carry.mjs'
+import { isMac, platformTag } from '../src/util/platform.mjs'
 import { openAsar, findByContent, readEntry } from '../src/host/asar/read.mjs'
 import { constantsOf } from '../src/host/asar/rewrite.mjs'
 import { log } from '../src/util/log.mjs'
@@ -63,18 +64,26 @@ if (opt('version') && hostVer && opt('version') !== hostVer) {
 
 /* ── 源画像 ───────────────────────────────────────────────────────────── */
 /** 在若干 profile/携带表里挑"版本最新、其次构建时间最新"的那份 */
-function newestOf(entries) {
+function newestOf(entries, { preferTag = null } = {}) {
   const items = entries
     .filter((e) => e && existsSync(e.path))
     .map((e) => {
       const j = readJson(e.path, null)
       if (!j) return null
-      return { ...e, version: String(j.hostVersion || e.version || ''), at: j.builtAt || j.refit?.at || '' }
+      const name = basename(dirname(e.path))
+      return {
+        ...e,
+        version: String(j.hostVersion || e.version || ''),
+        at: j.builtAt || j.refit?.at || '',
+        samePlatform: preferTag ? name.endsWith('-' + preferTag) : true,
+      }
     })
     .filter(Boolean)
   if (!items.length) return null
-  items.sort((a, b) => compareVersion(b.version, a.version) || String(b.at).localeCompare(String(a.at)))
-  return items[0]
+  // 优先同平台：拿 mac 的画像去携带 Windows 的二进制毫无意义（反之亦然）
+  const pool = items.some((i) => i.samePlatform) ? items.filter((i) => i.samePlatform) : items
+  pool.sort((a, b) => compareVersion(b.version, a.version) || String(b.at).localeCompare(String(a.at)))
+  return pool[0]
 }
 
 const shippedEntries = () => {
@@ -93,7 +102,8 @@ let sourcePath = opt('from')
 if (sourcePath) {
   if (!existsSync(sourcePath)) { log.error('--from 指向的文件不存在：' + sourcePath); process.exit(2) }
 } else {
-  const pick = newestOf(shippedEntries()) || newestOf(carriedEntries())
+  const preferTag = isMac ? platformTag() : null
+  const pick = newestOf(shippedEntries(), { preferTag }) || newestOf(carriedEntries(), { preferTag })
   if (!pick) { log.error('没有可用的源画像：profiles/hosts 与 profiles/_carried 都是空的'); process.exit(2) }
   sourcePath = pick.path
 }
