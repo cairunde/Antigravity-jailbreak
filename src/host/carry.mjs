@@ -57,6 +57,7 @@ export function carryTable(source, binary, opts = {}) {
 
   const alive = { sentence: [], fixed: [], line: [] }
   const dead = []
+  const unfitAnchors = []
   const aliveProbes = []
   let total = 0 // 源里"可判定"的条目数（含死锚）—— 覆盖率的分母必须是它，不是存活数
   let unfit = 0 // 文本还在、但这份二进制上打不上的（等长/行宽）—— 也算死锚
@@ -68,14 +69,18 @@ export function carryTable(source, binary, opts = {}) {
       total++
       // 1) 文本还在吗
       if (countOccurrences(binary, p.probe) === 0) {
-        // 死锚必须连 repl 一起记：reanchor 要拿 repl 去算等长候选
+        // 真·死锚：这段文本在上游已经不在了。记进 knownGone（reanchor 要拿 repl 找新落点），
+        // verify 会要求它"保持消失"——语义一致。
         dead.push({ kind, probe: p.probe, repl: p.repl ?? '', why: 'absent' })
         continue
       }
-      // 2) 打得上吗（等长 / 行内放得下）。活着但打不上，同样不能进 mustVanish
-      const c = canPatch(binary, kind, p, { maxLine })
-      if (!c.ok) {
-        dead.push({ kind, probe: p.probe, repl: p.repl ?? '', why: 'unfit:' + c.why })
+      // 2) 打得上吗（等长 / 行内放得下）
+      if (!canPatch(binary, kind, p, { maxLine }).ok) {
+        const why = canPatch(binary, kind, p, { maxLine }).why
+        // 文本还在、只是打不上：**绝对不能进 knownGone** ——
+        // verify 把 knownGone 理解为"应该已经消失"，放进去就会自己判自己脏
+        // （真机上跑出来过 knownGone-reappeared，就是这条）。
+        unfitAnchors.push({ kind, probe: p.probe, repl: p.repl ?? '', why: 'unfit:' + why })
         unfit++
         continue
       }
@@ -94,7 +99,9 @@ export function carryTable(source, binary, opts = {}) {
   if (src.blockReplacement) {
     total++
     if (!bf.ok) {
-      dead.push({ kind: 'block', probe: src.blockReplacement.startAnchor, repl: src.blockReplacement.replacement, why: bf.why })
+      // 块补丁放不下 = 打不上，不是上游消失 —— 同样不能进 knownGone
+      unfitAnchors.push({ kind: 'block', probe: src.blockReplacement.startAnchor, repl: src.blockReplacement.replacement, why: 'unfit:' + bf.why })
+      unfit++
     }
   }
 
@@ -138,6 +145,9 @@ export function carryTable(source, binary, opts = {}) {
       // 只把"实际打得上"的锚列进 mustVanish；死锚不能进，否则 verify 永远不过
       mustVanish: aliveProbes,
       knownGone: dead,
+      // 文本还在但打不上的（等长放不下 / 行太窄 / 跨行 / 块放不下）：
+      // 不进 knownGone（verify 会把它当成"应该消失"，从而自己判自己脏），只在这里记账给人看
+      unpatchable: unfitAnchors,
     },
     stats: {
       entries,
@@ -165,6 +175,8 @@ export function carryTable(source, binary, opts = {}) {
     crossLine: crossLine.length,
     fitOk,
     deadByKind: dead.reduce((acc, d) => { acc[d.kind] = (acc[d.kind] || 0) + 1; return acc }, {}),
+    // 打不上（文本还在）的那些：别和"上游消失"混在一起报
+    unpatchable: unfitAnchors.map((u) => ({ kind: u.kind, probe: u.probe.slice(0, 60), why: u.why })),
     // 死因分布：absent（文本没了）vs unfit（文本还在但打不上）—— reanchor 的做法不一样
     deadReasons: dead.reduce((acc, d) => {
       const k = String(d.why || 'unknown').split(':')[0]

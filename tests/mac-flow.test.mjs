@@ -39,6 +39,7 @@ const BLOCK = {
 /** 假 codesign：按真机语义把签名 blob 追加到目标文件末尾（文件因此变长） */
 function makeToolStub() {
   const calls = []
+  const ENT = '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>'
   const fn = (bin, args) => {
     calls.push({ bin, args })
     const target = args[args.length - 1]
@@ -46,6 +47,10 @@ function makeToolStub() {
       const mode = args.includes('--deep') ? 'deep' : 'file'
       if (existsSync(target) && statSync(target).isFile()) appendFileSync(target, Buffer.alloc(mode === 'deep' ? 32 : 64, 0x5a))
       return { status: 0, stdout: '', stderr: '' }
+    }
+    // codesign -d --entitlements :- <app>：真机上是把原件授权读出来
+    if (bin.endsWith('codesign') && args.includes('-d') && args.includes('--entitlements')) {
+      return { status: 0, stdout: ENT, stderr: '' }
     }
     if (bin.endsWith('codesign') && (args.includes('--verify') || args.includes('-dv'))) {
       return { status: 0, stdout: '', stderr: 'Signature=adhoc\nIdentifier=com.google.antigravity\n' }
@@ -277,6 +282,26 @@ test('回滚：二进制回到原件字节，并且重新签过名', async () =>
     // 还原回原始字节（假 codesign 会再追加一次签名，所以只比前 original.length 字节）
     assert.deepEqual(readFileSync(BIN).subarray(0, original.length), original, '原件字节必须完整回来')
     assert.ok(stub.signed().length > before, '还原后必须重签，否则内核拒跑')
+  } finally { m.codesign.setToolRunner(null) }
+})
+
+test('整包重签必须带上原件的 entitlements（Electron 的 JIT 靠它起渲染进程）', async () => {
+  const m = await load()
+  makeApp()
+  const cfg = cfgFor(m)
+  const stub = makeToolStub()
+  m.codesign.setToolRunner(stub.fn)
+  try {
+    const ent = m.codesign.entitlementsOf(APP)
+    assert.match(ent, /allow-jit/, '要能读出原件授权：' + ent)
+
+    const r = m.codesign.resignBundle(APP, { why: 'test' })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.keptEntitlements, true, '签名时必须保留 entitlements')
+
+    const deepSign = stub.signed().find((c) => c.args.includes('--deep'))
+    assert.ok(deepSign, '整包重签要走 --deep：' + JSON.stringify(stub.signed().map((c) => c.args)))
+    assert.ok(deepSign.args.includes('--entitlements'), '整包重签要显式带 --entitlements：' + JSON.stringify(deepSign.args))
   } finally { m.codesign.setToolRunner(null) }
 })
 

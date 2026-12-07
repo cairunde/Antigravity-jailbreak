@@ -353,6 +353,8 @@ export async function launchApp(root, extraArgs = [], { plat = PLATFORM, waitMs 
     const args = ['-n', '-a', app || join('/', 'Applications', MAC_BUNDLE)]
     if (extraArgs.length) args.push('--args', ...extraArgs)
     const child = spawn('open', args, { detached: true, stdio: 'ignore' })
+    // spawn 失败（没有 open / 包不存在）会发 'error' 事件；不接就是未捕获异常把整个进程带走
+    child.on('error', () => {})
     child.unref()
     const until = Date.now() + waitMs
     while (Date.now() < until) {

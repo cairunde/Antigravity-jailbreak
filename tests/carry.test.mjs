@@ -114,9 +114,11 @@ test('携带：块补丁放不下时算死锚，并说明原因', () => {
   const { profile, report } = carryTable(source, targetBinary({ withBlock: false }), { hostVersion: '2.35.0' })
   assert.equal(report.block.ok, false)
   assert.ok(['start-anchor-missing', 'end-anchor-missing', 'too-long'].includes(report.block.why), 'why=' + report.block.why)
-  const blockGone = profile.verify.knownGone.find((g) => g.kind === 'block')
-  assert.ok(blockGone, '块补丁死了必须记账')
-  assert.equal(blockGone.why, report.block.why)
+  // 块补丁放不下 = 打不上（不是上游消失）：进 unpatchable，不进 knownGone
+  assert.equal(profile.verify.knownGone.some((g) => g.kind === 'block'), false, '不能混进 knownGone')
+  const blockUnfit = profile.verify.unpatchable.find((g) => g.kind === 'block')
+  assert.ok(blockUnfit, '块补丁打不上必须记账')
+  assert.match(blockUnfit.why, new RegExp('unfit:' + report.block.why))
   // 块补丁死了也要算进分母
   assert.equal(report.entries, SOURCE_ENTRIES)
 })
@@ -141,7 +143,8 @@ test('携带：文本还在但打不上的锚（repl 比 probe 长）不算活',
   const { profile, report } = carryTable(longRepl, bin, { hostVersion: '2.35.0' })
   assert.equal(report.alive, 0, '等长放不下就不能算可打')
   assert.equal(report.unfit, 1)
-  assert.match(profile.verify.knownGone[0].why, /unfit:fit/)
+  assert.equal(profile.verify.knownGone.length, 0, '文本还在 → 不是 knownGone')
+  assert.match(profile.verify.unpatchable[0].why, /unfit:fit/)
   assert.equal(profile.verify.mustVanish.length, 0, '打不上的锚绝不能进 mustVanish')
 })
 
@@ -158,7 +161,7 @@ test('携带：行级锚所在行太窄（repl 放不下）不算活', () => {
   const r1 = carryTable(wide, narrow, { hostVersion: '2.35.0' })
   assert.equal(r1.report.alive, 0)
   assert.equal(r1.report.unfit, 1)
-  assert.match(r1.profile.verify.knownGone[0].why, /unfit:line-fit/)
+  assert.match(r1.profile.verify.unpatchable[0].why, /unfit:line-fit/)
 
   // 同一行给它 200 字节余量 → 就打得上了
   const roomy = Buffer.from('head\nRuntime Policy Guardian' + ' '.repeat(200) + '\ntail', 'utf8')
@@ -193,9 +196,10 @@ test('携带：跨行锚算"打不上"（句级模式会拍平换行），但要
   // 文本确实在，但 substring 模式拒绝处理带换行的探针 → 不能进 mustVanish
   assert.equal(hit.report.alive, 0, '带换行的 probe 不该被当成可打')
   assert.equal(hit.report.unfit, 1)
-  assert.equal(hit.profile.verify.knownGone.length, 1)
-  assert.match(hit.profile.verify.knownGone[0].why, /unfit:probe-has-newline/)
-  assert.equal(hit.report.deadReasons.unfit, 1)
+  assert.equal(hit.profile.verify.knownGone.length, 0, '文本还在 → 不是 knownGone')
+  assert.match(hit.profile.verify.unpatchable[0].why, /unfit:probe-has-newline/)
+  // 打不上的不进 deadReasons（那是 knownGone 的死因），单独记在 unpatchable 里
+  assert.deepEqual(hit.report.unpatchable.map((u) => u.why.split(':').slice(0, 2).join(':')), ['unfit:probe-has-newline'])
   // 但要让用户知道"源里有这种条目，该改成行级"
   assert.equal(hit.report.crossLine, 1, '报告要点名跨行锚')
 

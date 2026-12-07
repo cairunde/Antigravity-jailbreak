@@ -9,7 +9,9 @@
 //
 // 重签是 ad-hoc（-s -），不需要开发者证书，也不需要 sudo（前提是文件本人可写）。
 // 代价：签名不再是 Google 的，凡是对「签名身份」较真的地方（公证、部分 MDM）会不一样。
-import { existsSync, openSync, closeSync, rmSync, readFileSync, writeFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, closeSync, rmSync, readFileSync, writeFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { isMac as platformIsMac } from './platform.mjs'
 
@@ -90,23 +92,45 @@ export function signatureInfo(target) {
 }
 
 /**
- * ad-hoc 重签。先试着保留原件里的 entitlements（Electron 的 JIT / 动态库放行要靠它），
- * 保留不成再退到纯 ad-hoc —— 后者更保险但会丢 entitlements。
+ * 读出原件里的 entitlements（XML）。
+ *
+ * 为什么要单独读：ad-hoc 重签默认**丢掉** entitlements，而 Electron 靠
+ * `com.apple.security.cs.allow-jit` 之类的授权启动渲染进程 —— 丢了以后应用可能一闪就没。
+ * `--preserve-metadata=entitlements` 在"从 Google 签名转 ad-hoc"这种场景经常直接失败，
+ * 所以正确做法是先把 entitlements 取出来，再带着它签。
  */
-export function signAdhoc(target, { deep = false, timeoutMs = 300000 } = {}) {
+export function entitlementsOf(target) {
+  if (!isMac || !existsSync(target)) return null
+  const r = run(CODESIGN, ['-d', '--entitlements', ':-', target], { timeoutMs: 30000 })
+  const text = String(r.out || '')
+  if (!text.includes('<plist') || !text.includes('</plist>')) return null
+  return text.slice(text.indexOf('<?xml') >= 0 ? text.indexOf('<?xml') : text.indexOf('<plist')).trim()
+}
+
+/**
+ * ad-hoc 重签。顺序按"保留最多信息"到"最保险"排：
+ *   1) 带显式 entitlements 文件（有的话）—— Electron 包的正确做法
+ *   2) --preserve-metadata=entitlements  —— 有时可行，省一步
+ *   3) 纯 ad-hoc                          —— 一定签得上，但丢 entitlements
+ */
+export function signAdhoc(target, { deep = false, entitlementsFile = null, timeoutMs = 300000 } = {}) {
   if (!isMac) return { ok: true, skipped: 'not-macos' }
   if (!existsSync(target)) return { ok: false, reason: 'missing', target }
   const base = ['--force', '--sign', '-']
   if (deep) base.push('--deep')
-  const attempts = [
-    [...base, '--preserve-metadata=entitlements', target],
-    [...base, target],
-  ]
+  const attempts = []
+  if (entitlementsFile && existsSync(entitlementsFile)) attempts.push([...base, '--entitlements', entitlementsFile, target])
+  attempts.push([...base, '--preserve-metadata=entitlements', target], [...base, target])
   let last = null
   for (const args of attempts) {
     const r = run(CODESIGN, args, { timeoutMs })
     last = r
-    if (r.ok) return { ok: true, args, keptEntitlements: args.includes('--preserve-metadata=entitlements') }
+    if (r.ok) {
+      return {
+        ok: true, args,
+        keptEntitlements: args.includes('--entitlements') || args.includes('--preserve-metadata=entitlements'),
+      }
+    }
   }
   return { ok: false, target, error: last?.err || last?.error || `codesign rc=${last?.status}` }
 }
@@ -116,13 +140,25 @@ export function resignBundle(appPath, { why = '' } = {}) {
   if (!isMac) return { ok: true, skipped: 'not-macos' }
   if (!appPath || !existsSync(appPath)) return { ok: false, reason: 'bundle-missing', appPath }
 
-  const deep = signAdhoc(appPath, { deep: true })
+  // 先在**改之前**把 entitlements 取出来（改完再取就是新的、也可能是空的）
+  let entFile = null
+  const ent = entitlementsOf(appPath)
+  if (ent) {
+    try {
+      const dir = join(homedir(), '.agarmor')
+      mkdirSync(dir, { recursive: true })
+      entFile = join(dir, 'entitlements.plist')
+      writeFileSync(entFile, ent)
+    } catch { entFile = null }
+  }
+
+  const deep = signAdhoc(appPath, { deep: true, entitlementsFile: entFile })
   let verify = deep.ok ? verifySignature(appPath, { deep: true }) : { ok: false, err: deep.error }
   let used = deep
 
   // --deep 在某些 Electron 包上会被嵌套桥签卡住，退一步只签外层（资源封印照样更新）
   if (!verify.ok) {
-    const shallow = signAdhoc(appPath, { deep: false })
+    const shallow = signAdhoc(appPath, { deep: false, entitlementsFile: entFile })
     if (shallow.ok) {
       used = shallow
       verify = verifySignature(appPath, { deep: false })

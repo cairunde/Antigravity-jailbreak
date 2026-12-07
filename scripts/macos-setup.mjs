@@ -109,7 +109,8 @@ export async function install(argv = []) {
     return 1
   }
   if (!existsSync(CLI)) { bad('[×] 安装包不完整，缺 ' + CLI); return 1 }
-  if (!existsSync('/usr/bin/codesign')) {
+  // AGARMOR_CODESIGN_CMD 是测试/诊断钩子：设了就说明有可用的签名实现，别死看绝对路径
+  if (!process.env.AGARMOR_CODESIGN_CMD && !existsSync('/usr/bin/codesign')) {
     bad('[×] 找不到 /usr/bin/codesign —— macOS 打补丁必须能重签，无法继续。')
     return 1
   }
