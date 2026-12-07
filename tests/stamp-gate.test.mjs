@@ -59,3 +59,43 @@ test('explainVerifyFailure：每条原因都给出可执行动作', () => {
   assert.equal(explainVerifyFailure([]), '')
   assert.equal(explainVerifyFailure(['完全未知的原因']), '', '不认识的原因不瞎编')
 })
+
+// ── macOS 的"签名会改长度"这条坑，必须在单测里钉住 ──────────────────────
+test('verifyBinary：拿签名后的文件比"未签名原件+计划"必然假报 length-changed', async () => {
+  const { verifyBinary } = await import('../src/host/verify.mjs')
+  const { applyEdits } = await import('../src/util/bytes.mjs')
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+
+  const marker = '**[ARMOR v3]'
+  const probe = 'You are an expert in code analysis.'
+  const original = Buffer.from(`head\n${probe}\n${marker}\ntail`, 'utf8')
+  const at = original.indexOf(probe)
+  const edits = [{ from: at, to: at + probe.length, repl: 'X'.repeat(probe.length) }]
+  const { out } = applyEdits(original, edits)
+  assert.equal(out.length, original.length, '内存产物必须是等长的')
+
+  // 模拟 codesign：在末尾追加签名 blob（真机上就是这样把文件改长）
+  const signed = Buffer.concat([out, Buffer.alloc(64, 0x5a)])
+  assert.ok(signed.length > out.length)
+
+  const dir = mkdtempSync(join(tmpdir(), 'agarmor-signed-'))
+  try {
+    const path = join(dir, 'language_server')
+    writeFileSync(path, signed)
+    const profile = {
+      binary: { marker },
+      verify: { mustVanish: [probe], knownGone: [] },
+      blockReplacement: null, sentencePatches: [], fixedPatches: [], linePatches: [],
+    }
+    // 带 planned（拿内存产物当基准）→ 长度对不上 → 假报。这正是 mac 上的老 bug。
+    const stale = verifyBinary({ binaryPath: path }, profile, { path, planned: { edits, original } })
+    assert.ok(stale.reasons.includes('length-changed'), '这条假报必须被复现出来，否则测不到本质')
+
+    // 不带 planned（mac 的正确做法）→ 语义检查通过
+    const semantic = verifyBinary({ binaryPath: path }, profile, { path })
+    assert.equal(semantic.clean, true, '语义检查应通过：' + semantic.reasons.join(','))
+    assert.equal(semantic.armored, true)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

@@ -20,6 +20,11 @@ export async function run(cfg, { flags, opts }) {
       ? planEdits(readFileSync(cfg.binaryPath), prof.profile)
       : { edits: [], total: 0 }
     out.layers.binary = verifyBinary(cfg, prof.profile, { planned })
+    // macOS：codesign 会追加签名 blob / 改 Mach-O 头部，文件长度与"未签名原件 + 计划"不再可比。
+    // 所以这里刻意不做字节级对比（install 在**替换前**已用内存产物验过等长与"只动计划内"）。
+    if (process.platform === 'darwin') {
+      out.layers.binary.note = 'macOS：签名会改文件长度，字节级对比跳过（marker / mustVanish / 条文仍全查）'
+    }
   }
 
   const ok = Object.values(out.layers).every((l) => l.clean)
@@ -41,6 +46,7 @@ export async function run(cfg, { flags, opts }) {
       continue
     }
     console.log(`${name}: ${r.clean ? 'clean' : 'DIRTY'}  armored=${r.armored}  mustVanish=${r.mustVanish?.present}/${r.mustVanish?.total}  knownGone=${r.knownGone?.reappeared}/${r.knownGone?.total}`)
+    if (r.note) console.log('   · ' + r.note)
     for (const why of r.reasons || []) console.log('   - ' + why)
   }
   return okAll ? EXIT.OK : EXIT.ACTION

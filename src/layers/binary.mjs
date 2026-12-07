@@ -223,6 +223,22 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   }
   try { execFileSync('chmod', ['755', tmp], { stdio: 'ignore' }) } catch { /* win 上没 chmod，忽略 */ }
 
+  // 落盘前的语义预演：在**未签名**的产物上做（marker / mustVanish / 条文）。
+  // 为什么必须先做、且不带 planned：macOS 的 codesign 会追加签名 blob、改 Mach-O 头部，
+  // 文件长度/字节都会变 —— 拿"签名后的文件"去和"原件+计划"做字节对比必然报 length-changed。
+  // 等长与"只动计划内"这两条已经在上面用内存产物（buf → out）验过了，那才是补丁本身的不变量。
+  const pre = verifyBinary(cfg, profile, { path: tmp })
+  if (!pre.clean) {
+    log.error('binary: 打完之后过不了 verify —— 不替换（宿主未改动）')
+    for (const why of pre.reasons.slice(0, 12)) log.warn('  - ' + why)
+    if (pre.reasons.length > 12) log.warn(`  …还有 ${pre.reasons.length - 12} 条`)
+    const hint = explainVerifyFailure(pre.reasons)
+    if (hint) for (const line of hint.split('\n')) log.warn('  ' + line)
+    try { rmSync(tmp, { force: true }) } catch {}
+    return { changed: false, reason: 'preflight-failed', reasons: pre.reasons }
+  }
+  log.info('binary: 预演 verify 通过（替换前，未签名态）')
+
   // macOS：改过字节的 Mach-O 必须重签，否则 arm64 内核直接 SIGKILL（连自检都跑不起来）。
   // 顺序不能反：先签、再自检、再落盘。
   let preSigned = null
@@ -255,22 +271,6 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   if (st.unsupported) log.warn('binary: 跳过活体自检（' + st.out + '）—— 等长不变式仍然是硬的')
   else log.ok('binary: --stamp 自检通过（' + st.out + '）')
 
-  // 落盘前先在临时文件上把 verify 跑一遍。
-  // 这一步把"替换 → verify 不过 → 自动还原"变成"根本不替换，并告诉你差哪几条"。
-  // 真机踩过的坑：携带画像里有些锚"文本还在但打不上"（等长放不下/行太窄），
-  // 计划会跳过它，而 mustVanish 仍要求它消失 —— 装上去必然回滚。
-  const pre = verifyBinary(cfg, profile, { path: tmp, planned: { edits: plan.edits, original: buf } })
-  if (!pre.clean) {
-    log.error('binary: 打完之后过不了 verify —— 不替换（宿主未改动）')
-    for (const why of pre.reasons.slice(0, 12)) log.warn('  - ' + why)
-    if (pre.reasons.length > 12) log.warn(`  …还有 ${pre.reasons.length - 12} 条`)
-    const hint = explainVerifyFailure(pre.reasons)
-    if (hint) for (const line of hint.split('\n')) log.warn('  ' + line)
-    try { rmSync(tmp, { force: true }) } catch {}
-    return { changed: false, reason: 'preflight-failed', reasons: pre.reasons }
-  }
-  log.info('binary: 预演 verify 通过（替换前）')
-
   const how = swapInto(cfg, tmp)
   if (how === 'locked') {
     log.error('binary: 写不进去（' + binaryName(cfg) + ' 正被占用）—— 退出 Antigravity 后跑 ensure --apply')
@@ -290,7 +290,9 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
     log.ok('binary: 整包已重签（ad-hoc' + (rg.keptEntitlements ? '，保留 entitlements' : '') + '）')
   }
 
-  const v = verifyBinary(cfg, profile, { planned: { edits: plan.edits, original: buf } })
+  // 落盘后的复核：macOS 上**不能**带 planned —— codesign 已把文件改长，字节对比必然假报
+  // length-changed。语义（marker / mustVanish / 条文）照样全查，字节级不变式在替换前已经验过。
+  const v = verifyBinary(cfg, profile, isMac ? {} : { planned: { edits: plan.edits, original: buf } })
   if (!v.clean) {
     log.error('binary: verify 不过 —— 自动还原。' + v.reasons.join(', '))
     const orig = origKey ? getOriginal(cfg, origKey) : null
