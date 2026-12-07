@@ -8,4 +8,5 @@
 # 手动用法（代理挂了又不想重启）：./start-proxy.sh
 set -o pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$KIT" || exit 1
 exec node "$KIT/scripts/macos-setup.mjs" start-proxy

@@ -11,4 +11,5 @@
 #   AGARMOR_YES=1 ./install.sh           # 非交互（CI）：不问确认
 set -o pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$KIT" || exit 1
 exec node "$KIT/scripts/macos-setup.mjs" install "$@"

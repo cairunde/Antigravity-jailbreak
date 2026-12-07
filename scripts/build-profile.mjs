@@ -35,6 +35,7 @@ if (argv.includes('-h') || argv.includes('--help')) {
   --out=<路径>      输出路径（默认：profiles/hosts/<版本>[-macos-<arch>]/profile.json）
   --app=<路径>      宿主目录 / Antigravity.app（装在非常规位置时用）
   --force           覆盖已存在的"非携带"画像（实测画像比携带画象权威）
+  --allow-armored   以"已装甲的二进制"为基准（不推荐：会把每一处都记成死锚）
   --json            只输出机器可读报告`)
   process.exit(0)
 }
@@ -125,6 +126,21 @@ if (existsSync(outPath) && !has('force')) {
 
 /* ── 实测 ─────────────────────────────────────────────────────────────── */
 const binary = readFileSync(cfg.binaryPath)
+
+// 关键守门：已经装甲的二进制不能当基准。
+// 打完补丁之后原锚点都变成了空格/替身文本，"还在不在"的答案全是"不在" ——
+// 用它生成画像等于把每一处都记成死锚，之后再装就永远对不上。
+// 真机上就有人在这条路上绕过一圈（先装成功、再重跑 build-profile、然后彻底迷茫）。
+const markerOf = source.binary?.marker || '**[ARMOR v3]'
+if (binary.includes(Buffer.from(markerOf, 'utf8')) && !has('allow-armored')) {
+  log.error('这个二进制已经是装甲态（含 ' + markerOf + '），不能拿它生成画像。')
+  log.warn('  打完补丁后原锚点已不存在，生成的画像会把每一处都记成"死锚"，之后永远对不上。')
+  log.warn('  两条正路：')
+  log.warn('    先还原原件再携带： node bin/agarmor.mjs rollback --layer=binary')
+  log.warn('    或用官方安装包重装 Antigravity（恢复原版二进制）后再跑本命令')
+  log.warn('  确实想以装甲态为基准（不推荐，仅诊断）：加 --allow-armored')
+  process.exit(2)
+}
 
 // asar：定位 defaults 模块 + 记录常量原值（位置与平台无关，包结构由 cfg 决定）
 let asarInfo = source.asar || null

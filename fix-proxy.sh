@@ -6,4 +6,5 @@
 # 这里做三件事：清掉占着端口的旧副本 → 起代理 → 探活。
 set -o pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$KIT" || exit 1
 exec node "$KIT/scripts/macos-setup.mjs" fix-proxy

@@ -208,3 +208,21 @@ test('CLI：已装甲但原件丢失 → 跳过二进制层，不锁死', () => 
   const j = JSON.parse(v.out.trim())
   assert.equal(j.layers.ide.local, true, 'ide 层不该受二进制层影响')
 })
+
+/**
+ * 打完补丁后重跑 build-profile 是典型自伤：原锚点已被替换，
+ * 用它生成的画像会把每一处都记成"死锚"。工具必须拦住，而不是照做。
+ */
+test('脚本守门：二进制已是装甲态 → build-profile 拒绝生成', () => {
+  const out = join(TMP, 'nope.json')
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'build-profile.mjs'), '--app=' + APP, '--version=2.38.0', '--out=' + out], {
+    cwd: ROOT, encoding: 'utf8', env: ENV, timeout: 120000,
+  })
+  const both = (r.stdout || '') + '\n' + (r.stderr || '')
+  expectNoCrash('build-profile(armored)', { code: r.status, out: r.stdout || '', err: r.stderr || '' })
+  assert.notEqual(r.status, 0, '应当拒绝（非 0 退出）')
+  assert.match(both, /已经是装甲态/, '要说清为什么不能用它生成画像')
+  assert.match(both, /rollback --layer=binary/, '要给出还原命令')
+  assert.match(both, /--allow-armored/, '要给出绕过开关（诊断用）')
+  assert.equal(existsSync(out), false, '拒绝时不许落盘')
+})
