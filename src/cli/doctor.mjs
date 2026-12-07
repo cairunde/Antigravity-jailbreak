@@ -63,6 +63,15 @@ export async function run(cfg, { flags }) {
   const w = resourcesWritable(cfg)
   push('resources 可写', w.ok, w.detail)
 
+  // 画像：没有这一项，写二进制那一步必然卡住（而且报错会误导成"锚点漂移"）
+  try {
+    const { loadProfile } = await import('../host/profile.mjs')
+    const prof = loadProfile(cfg)
+    push('画像', prof.ok, prof.ok
+      ? `v${prof.version}  ${prof.fallback ? '（跨平台兜底）' : ''}${prof.path ? '  ' + basename(prof.path) : ''}`
+      : `v${prof.version || '?'} 缺失 → node scripts/build-profile.mjs`)
+  } catch (e) { push('画像', false, e.message) }
+
   // 应用在跑 / 端口被占都是装好之后的常态，按信息项报，不算环境不合格
   const running = isAppRunning()
   push('Antigravity 状态', true, running

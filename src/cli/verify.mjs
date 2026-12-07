@@ -9,13 +9,14 @@ export async function run(cfg, { flags, opts }) {
   const layer = opts.layer || null
   const prof = loadProfile(cfg)
   if (!prof.ok) {
-    log.error('画像不可用: ' + prof.error)
+    log.error('画像不可用: ' + prof.error + (prof.version ? '（版本 ' + prof.version + '）' : ''))
+    if (prof.hint) for (const line of String(prof.hint).split('\n')) log.warn('  ' + line)
     return EXIT.FATAL
   }
   const out = { version: prof.version, layers: {} }
 
   if (!layer || layer === 'binary') {
-    const planned = existsSync(cfg.binaryPath)
+    const planned = Boolean(cfg.binaryPath) && existsSync(cfg.binaryPath)
       ? planEdits(readFileSync(cfg.binaryPath), prof.profile)
       : { edits: [], total: 0 }
     out.layers.binary = verifyBinary(cfg, prof.profile, { planned })

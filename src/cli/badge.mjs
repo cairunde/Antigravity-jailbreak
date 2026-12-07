@@ -26,7 +26,7 @@ function evaluate(target, expression) {
 
 export async function run(cfg, { flags, opts, rest }) {
   const sub = rest[0] || 'status'
-  const inAsar = existsSync(cfg.asarPath)
+  const inAsar = Boolean(cfg.asarPath) && existsSync(cfg.asarPath)
     ? (readEntry(openAsar(cfg.asarPath), '/dist/main.js')?.toString('utf8') || '').includes(MARK)
     : false
 

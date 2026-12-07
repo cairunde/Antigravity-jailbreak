@@ -18,7 +18,7 @@ import { join } from 'node:path'
 export const RED_LABEL = {
   'host-not-found': isMac ? `找不到 ${MAC_BUNDLE}` : '找不到 Antigravity 安装目录',
   'binary-missing': isMac ? 'language_server_macos_* 不存在' : 'language_server.exe 不存在',
-  'no-profile': '没有该版本的画像（先跑 host probe / reanchor）',
+  'no-profile': '没有该版本的画像（跑 node scripts/build-profile.mjs 把最近那份带过来）',
   'anchor-coverage': '锚点覆盖不足（版本漂移）',
   'foreign-armor': '检测到外来装甲',
   hookBom: 'hooks.json 带 BOM（整组会静默失效）',
@@ -46,10 +46,10 @@ export function collectStatus(cfg) {
   if (!existsSync(cfg.binaryPath || '')) red('binary-missing')
 
   const prof = loadProfile(cfg)
-  out.profile = { version: prof.version || info.version, present: prof.ok, error: prof.error }
-  if (!prof.ok) red('no-profile', prof.error)
+  out.profile = { version: prof.version || info.version, present: prof.ok, error: prof.error, hint: prof.hint || null }
+  if (!prof.ok) red('no-profile', (prof.version || '?') + (prof.error === 'no-profile' ? '' : ' ' + prof.error))
 
-  if (prof.ok && existsSync(cfg.binaryPath)) {
+  if (prof.ok && cfg.binaryPath && existsSync(cfg.binaryPath)) {
     const buf = readFileSync(cfg.binaryPath)
     const g = shapeGate(cfg, prof.profile, buf)
     out.layers.binary = {

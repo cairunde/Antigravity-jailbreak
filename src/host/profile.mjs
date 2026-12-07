@@ -24,15 +24,23 @@ export function loadProfile(cfg, version = null) {
     if (!profile) return { ok: false, error: 'profile-unreadable', version: v, path: p }
     return { ok: true, version: v, profile, path: p, fallback: p !== profileCandidates(cfg, v)[0] }
   }
-  return { ok: false, error: 'no-profile', version: v, known: listProfiles(cfg) }
+  return { ok: false, error: 'no-profile', version: v, known: listProfiles(cfg), hint: profileHint(v) }
+}
+
+/** 「没有这个版本的画像」时的下一步：说清命令，别让人猜（最常见的是版本比仓库新一点点） */
+export function profileHint(version) {
+  return `该版本（${version}）没有画像。把最近那份带过来即可：\n` +
+    '  node scripts/build-profile.mjs                 # 自动挑最新画像/携带表\n' +
+    `  node scripts/build-profile.mjs --version=${version}\n` +
+    '它会逐条实测锚点在你这份二进制上还活不活，死锚记进 knownGone 交给 reanchor。'
 }
 
 /** 外层判定：宿主文件在不在、是不是我们要的那个东西 */
 export function hostIdentity(cfg) {
   const out = { root: cfg.hostRoot, binary: cfg.binaryPath, asar: cfg.asarPath }
   if (!cfg.hostRoot) { out.error = 'host-not-found'; return out }
-  if (!existsSync(cfg.binaryPath)) out.error = 'binary-missing'
-  if (!existsSync(cfg.asarPath)) out.asarMissing = true
+  if (!cfg.binaryPath || !existsSync(cfg.binaryPath)) out.error = 'binary-missing'
+  if (!cfg.asarPath || !existsSync(cfg.asarPath)) out.asarMissing = true
   out.version = hostVersion(cfg.hostRoot)
   return out
 }
@@ -60,7 +68,10 @@ export function shapeGate(cfg, profile, buf) {
   if (foreignStrict.length) shape = 'foreign-armor'
   else if (armored && pending === 0) shape = 'armored'
   else if (armored) shape = 'armored-residual'
-  else if (profile?.binary && size === profile.binary.size && sha === profile.binary.sha256) shape = 'exact'
+  // 携带出来的画像（derived）即使 size/sha 与当前二进制一致，也只判 near：
+  // exact 的语义是"这份锚集就是为这个构建写的"，而携带只是"把邻居的锚集在当前二进制上实测过"。
+  // 差别在于信任等级——不想让"带过来的画像"蹭到 exact 的通行证。
+  else if (!profile?.derived && profile?.binary && size === profile.binary.size && sha === profile.binary.sha256) shape = 'exact'
   else if (total > 0 && pending / total >= 0.9) shape = 'near'
   else shape = 'foreign'
 

@@ -210,12 +210,13 @@ node bin/agarmor.mjs status --app="/path/Antigravity.app"   # 装在非常规位
 
 **"装上就一劳永逸。"**
 宿主升级会动二进制和 asar。区别在于这里有红灯提醒（`status`）、有自愈（`ensure`）、有重定位（`reanchor`），但按下它的得是你。mac 上还多一层：升级会重新签官方包，重跑安装时要再重签一次。
+<br>**版本比仓库新（比如 2.35.0）不用等作者**：`node scripts/build-profile.mjs` 把最近那份画像的锚点在你自己的二进制上实测一遍，覆盖 ≥90% 就能装，否则指着死锚让你 `reanchor`。见[适配新版本](docs/06-适配新版本.md)。
 
 ---
 
 ## 文档与测试
 
-[架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md) · [macOS 版](docs/05-macOS.md)
+[架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md) · [macOS 版](docs/05-macOS.md) · [适配新版本](docs/06-适配新版本.md)
 
 ```bash
 node --test --test-force-exit "tests/*.test.mjs"   # 158 条，零依赖

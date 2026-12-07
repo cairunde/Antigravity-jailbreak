@@ -257,6 +257,6 @@ export function rollback(cfg, profile) {
 }
 
 function sha256OriginalKey(cfg) {
-  const buf = existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath) : null
+  const buf = cfg.binaryPath && existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath) : null
   return buf ? sha256(buf).slice(0, 16) : ''
 }

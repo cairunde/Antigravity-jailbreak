@@ -24,10 +24,24 @@ export function run(cfg, { flags, opts }) {
   const workspaces = opts.workspaces ? String(opts.workspaces).split(',').filter(Boolean) : []
   const prof = loadProfile(cfg)
   let pending = 0
+  let blocked = 0
   let worst = EXIT.OK
   const rows = []
 
+  // 没有画像就去打二进制：形状门只会报 foreign/need-reanchor，
+  // 让人误以为锚点漂了，其实是"这个版本压根还没有画像"。先把话说对。
+  if (layers.includes('binary') && !prof.ok) {
+    log.error(`binary: 没有该版本的画像（${prof.version || '?'} / ${prof.error}）`)
+    if (prof.hint) for (const line of String(prof.hint).split('\n')) log.warn('  ' + line)
+    blocked++
+    worst = Math.max(worst, EXIT.ACTION)
+  }
+
   for (const name of layers) {
+    if (name === 'binary' && !prof.ok) {
+      rows.push({ layer: 'binary', pending: 1, notes: ['no-profile'], blocked: 'no-profile' })
+      continue
+    }
     const mod = LAYERS[name]
     const st = (name === 'ide' || name === 'binary')
       ? mod.status(cfg, prof.ok ? prof.profile : null)
@@ -55,11 +69,15 @@ export function run(cfg, { flags, opts }) {
       })
     if (r?.reason) {
       rows[rows.length - 1].blocked = r.reason
-      if (!['planned'].includes(r.reason)) worst = Math.max(worst, EXIT.ACTION)
+      if (!['planned'].includes(r.reason)) { worst = Math.max(worst, EXIT.ACTION); blocked++ }
     }
   }
 
-  if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, rows }, null, 2)); return pending && !flags.apply ? EXIT.ACTION : worst }
+  if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, blocked, rows }, null, 2)); return (pending || blocked) && !flags.apply ? EXIT.ACTION : worst }
+  if (blocked) {
+    log.warn(`${blocked} 层被卡住（见上面的 ERROR）—— 其余层已处理`)
+    return worst
+  }
   if (!pending) { log.ok('全部已对齐'); return worst }
   if (!flags.apply) { log.warn(`待办 ${pending} 处 —— 加 --apply 落盘`); return EXIT.ACTION }
   log.ok('已落盘；跑 verify 复核')

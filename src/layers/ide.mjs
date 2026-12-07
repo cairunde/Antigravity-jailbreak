@@ -14,7 +14,7 @@ import { resignBundle } from '../util/codesign.mjs'
 const localBase = (cfg) => `http://127.0.0.1:${cfg.divert.port}`
 
 export function status(cfg, profile) {
-  if (!existsSync(cfg.asarPath)) return { layer: 'ide', pending: 1, notes: ['asar-missing'] }
+  if (!cfg.asarPath || !existsSync(cfg.asarPath)) return { layer: 'ide', pending: 1, notes: ['asar-missing'] }
   const hasOrig = existsSync(cfg.asarOrigPath)
   let asar
   try { asar = openAsar(cfg.asarPath) } catch (e) { return { layer: 'ide', pending: 1, notes: ['unreadable:' + e.message] } }

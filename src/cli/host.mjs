@@ -24,7 +24,7 @@ export function run(cfg, { flags }) {
     profileFallback: prof.fallback || false,
   }
 
-  if (existsSync(cfg.binaryPath)) {
+  if (cfg.binaryPath && existsSync(cfg.binaryPath)) {
     const buf = readFileSync(cfg.binaryPath)
     out.binary = { size: buf.length, sha256: null }
     if (prof.ok) {
@@ -43,7 +43,7 @@ export function run(cfg, { flags }) {
     }
   }
 
-  if (existsSync(cfg.asarPath)) {
+  if (cfg.asarPath && existsSync(cfg.asarPath)) {
     try {
       const a = openAsar(cfg.asarPath)
       const spec = prof.ok ? prof.profile.asar?.defaultsModule : { mustContain: ['LS_CLOUD_CODE_ENDPOINT', '--cloud_code_endpoint'], maxCandidates: 2 }
