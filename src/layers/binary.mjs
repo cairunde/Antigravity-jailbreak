@@ -107,6 +107,28 @@ function sameFailure(a, b) {
   return norm(a.err) === norm(b.err)
 }
 
+/** verify 的 reasons → 人话 + 下一步（别让人对着 mustVanish-still-present 猜） */
+export function explainVerifyFailure(reasons = []) {
+  const out = []
+  const has = (p) => reasons.some((r) => r.startsWith(p))
+  if (has('mustVanish-still-present')) {
+    out.push('有锚没被改掉：计划里这些条目被跳过了（等长放不下 / 行内太窄），但画像仍要求它们消失。')
+    out.push('  处置：node scripts/build-profile.mjs 重新携带（会自动把"打不上"的锚记为死锚），')
+    out.push('        或 node bin/agarmor.mjs reanchor 给它们找新的等长落点。')
+  }
+  if (has('guidelines-present')) {
+    out.push('官方限制条文没清干净：该版本的措辞和 GUIDELINE_TARGETS 里的首尾标记对不上。')
+    out.push('  处置：把上面 guidelines-present 里的句子发作者，或先在二进制里搜一下实际文本。')
+  }
+  if (has('changed-outside-plan')) out.push('改了计划外的区间：说明这条二进制上有重叠锚被裁齐时越界了，先 reanchor 再说。')
+  if (has('marker-missing')) out.push('marker 没写进去：这份画像的 marker 与二进制里已有的标记不一致（可能被别的工具打过）。')
+  if (has('knownGone-reappeared')) out.push('记账为"已消失"的文本又出现了：画像与二进制不同源，重新携带一份。')
+  if (has('length-changed')) out.push('长度变了：等长不变式被破坏，这是补丁逻辑级的问题，请把日志发作者。')
+  if (has('binary-missing')) out.push('二进制不存在：宿主路径变了？用 --app 指定。')
+  if (has('mustVanish-empty')) out.push('画像里 mustVanish 是空的：这份画像不完整，重新生成。')
+  return out.join('\n')
+}
+
 export function install(cfg, { apply = false, profile, force = false } = {}) {
   const marker = profile?.binary?.marker || OWN_MARKER_DEFAULT
   let buf = readFileSync(cfg.binaryPath)
@@ -213,6 +235,22 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   }
   if (st.unsupported) log.warn('binary: 跳过活体自检（' + st.out + '）—— 等长不变式仍然是硬的')
   else log.ok('binary: --stamp 自检通过（' + st.out + '）')
+
+  // 落盘前先在临时文件上把 verify 跑一遍。
+  // 这一步把"替换 → verify 不过 → 自动还原"变成"根本不替换，并告诉你差哪几条"。
+  // 真机踩过的坑：携带画像里有些锚"文本还在但打不上"（等长放不下/行太窄），
+  // 计划会跳过它，而 mustVanish 仍要求它消失 —— 装上去必然回滚。
+  const pre = verifyBinary(cfg, profile, { path: tmp, planned: { edits: plan.edits, original: buf } })
+  if (!pre.clean) {
+    log.error('binary: 打完之后过不了 verify —— 不替换（宿主未改动）')
+    for (const why of pre.reasons.slice(0, 12)) log.warn('  - ' + why)
+    if (pre.reasons.length > 12) log.warn(`  …还有 ${pre.reasons.length - 12} 条`)
+    const hint = explainVerifyFailure(pre.reasons)
+    if (hint) for (const line of hint.split('\n')) log.warn('  ' + line)
+    try { rmSync(tmp, { force: true }) } catch {}
+    return { changed: false, reason: 'preflight-failed', reasons: pre.reasons }
+  }
+  log.info('binary: 预演 verify 通过（替换前）')
 
   const how = swapInto(cfg, tmp)
   if (how === 'locked') {

@@ -170,6 +170,7 @@ log.info(`  版本 ${targetVersion}（宿主 ${hostVer || '?'} / ${cfg.platform}
 log.info(`  锚点 ${report.alive}/${report.entries} 存活（覆盖 ${(report.coverage * 100).toFixed(1)}%）→ 形状门预计判 ${report.shapeHint}`)
 log.info(`  分类 句=${report.aliveByKind.sentence} 固定串=${report.aliveByKind.fixed} 行级=${report.aliveByKind.line} 块=${report.aliveByKind.block ? 'fit ' + report.block.span + 'B' : report.block.why}`)
 if (report.dead) log.warn(`  死锚 ${report.dead} 条已记入 verify.knownGone（${JSON.stringify(report.deadByKind)}）—— 这些要 reanchor 才能捡回来`)
+if (report.unfit) log.warn(`  其中 ${report.unfit} 条是"文本还在但打不上"（等长放不下/行太窄/跨行），已按死锚处理：不打它们也不会被 verify 判脏`)
 if (report.crossLine) log.warn(`  跨行锚 ${report.crossLine} 条（句级会拍平换行，建议改成行级或交给 reanchor）`)
 log.info(`  等长可行 ${report.fitOk}/${report.entries - report.aliveByKind.block} 条`)
 

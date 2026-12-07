@@ -6,7 +6,7 @@
 //
 // 这里只做纯计算，不碰磁盘：输入是两个 Buffer/对象，输出是画像 + 报告。
 // 好处是可以在任何平台上用合成数据测（见 tests/carry.test.mjs），不需要真宿主。
-import { countOccurrences, equalLength } from '../util/bytes.mjs'
+import { collectEdits, countOccurrences, equalLength } from '../util/bytes.mjs'
 import { blockFit } from './anchors.mjs'
 
 export const OWN_MARKER_DEFAULT = '**[ARMOR v3]'
@@ -19,6 +19,20 @@ export function anchorsOf(source) {
     linePatches: source?.linePatches || [],
     blockReplacement: source?.blockReplacement || null,
   }
+}
+
+/**
+ * 这条锚在这份二进制上**打得上**吗？
+ *
+ * 光"文本还在"不够：句级/固定串要求 repl 不比 probe 长（等长填白），
+ * 行级要求整行放得下 repl。只在文本层面判活，会得到一份"规划时被跳过、
+ * verify 时却要求它消失"的画像 —— 装上去必然回滚。真机踩过。
+ */
+export function canPatch(binary, kind, entry, { maxLine = 1400 } = {}) {
+  const mode = kind === 'line' ? 'line' : 'substring'
+  const r = collectEdits(binary, [entry], { mode, maxLine })
+  if (r.edits.length > 0) return { ok: true }
+  return { ok: false, why: r.reasons[0] || 'no-edit' }
 }
 
 /**
@@ -45,21 +59,29 @@ export function carryTable(source, binary, opts = {}) {
   const dead = []
   const aliveProbes = []
   let total = 0 // 源里"可判定"的条目数（含死锚）—— 覆盖率的分母必须是它，不是存活数
+  let unfit = 0 // 文本还在、但这份二进制上打不上的（等长/行宽）—— 也算死锚
 
   const classify = (kind, list) => {
     const keep = []
     for (const p of list) {
       if (!p || typeof p.probe !== 'string') continue
       total++
-      // 一个字节都不能少才算"活着"：0 次说明这段文本在这个版本里已经不存在
-      if (countOccurrences(binary, p.probe) > 0) {
-        keep.push(p)
-        aliveProbes.push(p.probe)
-        alive[kind].push(p.probe.slice(0, 60))
-      } else {
+      // 1) 文本还在吗
+      if (countOccurrences(binary, p.probe) === 0) {
         // 死锚必须连 repl 一起记：reanchor 要拿 repl 去算等长候选
-        dead.push({ kind, probe: p.probe, repl: p.repl ?? '' })
+        dead.push({ kind, probe: p.probe, repl: p.repl ?? '', why: 'absent' })
+        continue
       }
+      // 2) 打得上吗（等长 / 行内放得下）。活着但打不上，同样不能进 mustVanish
+      const c = canPatch(binary, kind, p, { maxLine })
+      if (!c.ok) {
+        dead.push({ kind, probe: p.probe, repl: p.repl ?? '', why: 'unfit:' + c.why })
+        unfit++
+        continue
+      }
+      keep.push(p)
+      aliveProbes.push(p.probe)
+      alive[kind].push(p.probe.slice(0, 60))
     }
     return keep
   }
@@ -81,8 +103,11 @@ export function carryTable(source, binary, opts = {}) {
   const aliveCount = equipped.length + (bf.ok ? 1 : 0)
   const coverage = entries ? aliveCount / entries : 0
 
-  // 跨行锚：句级补丁会拍平换行，这类要交给 reanchor 或改成行级
-  const crossLine = sentencePatches.filter((p) => p.probe.includes('\n')).map((p) => p.probe.slice(0, 60))
+  // 跨行锚：句级（substring 模式）会拍平换行，所以这类**永远打不上**，直接按 unfit 记；
+  // 报告里的 crossLine 数的是"源里有几条这种"，让人知道该改行级还是交给 reanchor。
+  const crossLine = (src.sentencePatches || [])
+    .filter((p) => typeof p?.probe === 'string' && p.probe.includes('\n'))
+    .map((p) => p.probe.slice(0, 60))
   // 套用后长度不变的有多少条（等长不变式的可行性）
   const fitOk = equipped.filter((p) => equalLength(p.probe, p.repl) !== null).length
 
@@ -118,6 +143,7 @@ export function carryTable(source, binary, opts = {}) {
       entries,
       alive: aliveCount,
       dead: dead.length,
+      unfit,
       fitOk,
       crossLineAnchors: crossLine,
       blockFit: bf,
@@ -131,6 +157,7 @@ export function carryTable(source, binary, opts = {}) {
     entries,
     alive: aliveCount,
     dead: dead.length,
+    unfit,
     coverage,
     // 形状门阈值：≥90% 会判 near（可装），否则 foreign（只许 reanchor）
     shapeHint: coverage >= 0.9 ? 'near' : 'foreign',
@@ -138,6 +165,12 @@ export function carryTable(source, binary, opts = {}) {
     crossLine: crossLine.length,
     fitOk,
     deadByKind: dead.reduce((acc, d) => { acc[d.kind] = (acc[d.kind] || 0) + 1; return acc }, {}),
+    // 死因分布：absent（文本没了）vs unfit（文本还在但打不上）—— reanchor 的做法不一样
+    deadReasons: dead.reduce((acc, d) => {
+      const k = String(d.why || 'unknown').split(':')[0]
+      acc[k] = (acc[k] || 0) + 1
+      return acc
+    }, {}),
     aliveByKind: {
       sentence: sentencePatches.length,
       fixed: fixedPatches.length,
