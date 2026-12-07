@@ -86,14 +86,36 @@ cd Antigravity-jailbreak
 
 ### `/Applications` 写不进去
 
-官方安装包把 `Antigravity.app` 放在 `/Applications`，属主可能是 `root`。脚本会先试写一块再决定，报这个就走两条路之一：
+写不进去有两种，症状都是失败，但**解法完全相反**，先分清：
 
-```bash
-sudo chown -R "$USER" /Applications/Antigravity.app
-# 或者：把 Antigravity.app 拖到 ~/Applications，用 --app 指定
+| 错误码 | 含义 | 解法 |
+|---|---|---|
+| `EPERM`（Operation not permitted）+ 目标在 `*.app` 里 | macOS 14+ 的**「App 管理」**TCC 保护：改别的 app 的包要先授权 | 给终端授「App 管理」；`sudo` 也绕不过 |
+| `EACCES`（Permission denied） | 文件属主不是你 | `sudo chown -R "$USER" <app>` |
+
+App 管理的授权路径：
+
+```
+系统设置 → 隐私与安全性 → App 管理 → 打开你正在用的终端（Terminal / iTerm / VS Code …）
 ```
 
-不给写权限也没关系——**装之前就会拦住**，不会装到一半失败。
+授权后回终端**原样重跑**，不用重启、不用 `tccutil reset`。自查：
+
+```bash
+touch "/Applications/Antigravity.app/.agarmor-probe" && rm "/Applications/Antigravity.app/.agarmor-probe"
+# 成功 = 有权限；EPERM = 还在拦
+```
+
+不想授权也行——把包搬到自己完全控制的目录再改：
+
+```bash
+cp -R /Applications/Antigravity.app ~/Applications/
+node bin/agarmor.mjs install --layer=binary --apply --app="$HOME/Applications/Antigravity.app"
+```
+
+两种情况的判断都在 `src/util/macperm.mjs` 里：**`EPERM` + 路径在 `*.app` 内 ⇒ 按 App 管理处理**，否则才按属主/权限位处理。判错方向会让人拿 `sudo chown` 折腾一下午还是 `EPERM`。
+
+`doctor` 与 `install --apply` 都会在动手前先往目标目录打一个探针文件，所以**不会出现"规划完 70 处补丁、写临时文件时才炸"**那种白等一轮的情况。
 
 ## 自启
 
@@ -148,6 +170,7 @@ node bin/agarmor.mjs host probe      # 复核覆盖率与形状
 |---|---|---|
 | 双击 `安装.command` 报 `bad interpreter` | 文件被转成 CRLF | 仓库有 `.gitattributes` 强制 LF；本地改坏了就 `git checkout -- 安装.command` |
 | 双击 `.command` 没反应 / 提示不受信任 | 没有执行位 | `chmod +x install.sh *.sh *.command` |
+| `install --apply` 报 `EPERM ... .tmp` | macOS 14+「App 管理」拦了对包内文件的写 | 给终端授「App 管理」，`sudo chown` 无效 → 见〈/Applications 写不进去〉 |
 | 应用起不来、一闪就没 | 签名不完整 | `node bin/agarmor.mjs doctor` 看签名项；`codesign --force --deep --sign - <app>` |
 | 「已损坏，无法打开」 | `com.apple.quarantine` 还在 | `xattr -dr com.apple.quarantine /Applications/Antigravity.app` |
 | 界面报账号错 / 登录无网络 | asar 指向本机但代理没起 | `./修正代理.command` 或 `node bin/agarmor.mjs divert start` |
@@ -158,6 +181,7 @@ node bin/agarmor.mjs host probe      # 复核覆盖率与形状
 | 自启没生效 | 换过 Node，plist 里的 PATH 过期了 | `node bin/agarmor.mjs autostart install` 重登记，看 `logs/autostart.log` |
 
 签名相关的判断只在 `doctor` 里做，所以**凡是"应用起不来"，先跑 `doctor`**。
+`doctor` 的「宿主可写（动手前必过）」这一项会真的往目标目录打探针，红灯时直接把 App 管理/属主两种解法列出来。
 
 ## 卸
 

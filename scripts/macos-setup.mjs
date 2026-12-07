@@ -12,10 +12,11 @@
 //   fix-proxy                         清旧副本 → 起代理 → 探活
 //   start-proxy                       幂等确保代理在跑（LaunchAgent 用，无输出成功）
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
+import { writeProbe } from '../src/util/macperm.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const KIT = resolve(HERE, '..')
@@ -126,15 +127,17 @@ export async function install(argv = []) {
     warn('[*] 该平台没有专属画像，暂用跨平台那份（形状门会判 near/foreign）')
   }
 
-  // /Applications 归 root 是最常见的拦路虎：提前说清楚，不要装到一半炸
-  if (bundle && !isWritableDir(bundle)) {
-    say('')
-    warn(`[!] 当前用户对 ${bundle} 没有写权限。`)
-    warn('    两种解法（任选一种），然后重跑本安装：')
-    say(`      sudo chown -R "$USER" "${bundle}"`)
-    say('      或：把 Antigravity.app 拖到 ~/Applications，再用 --app="$HOME/Applications/Antigravity.app"')
-    await pause()
-    return 1
+  // /Applications 归属与 macOS 14+ 的「App 管理」TCC 是两个不同的坑，必须在动手前分清：
+  // 前者 sudo chown 有用，后者对 sudo 免疫、只能给终端授权或换目录。
+  if (bundle) {
+    const binDir = probe.binaryPath ? dirname(probe.binaryPath) : join(bundle, 'Contents', 'Resources')
+    const w = writeProbe(binDir)
+    if (!w.ok) {
+      say('')
+      batchHint(w)
+      await pause()
+      return 1
+    }
   }
 
   // 未适配版本：说清风险，默认不动手
@@ -235,14 +238,10 @@ export async function install(argv = []) {
   return 1
 }
 
-function isWritableDir(dir) {
-  try {
-    const probe = join(dir, '.agarmor-write-probe')
-    const fd = openSync(probe, 'w')
-    closeSync(fd)
-    rmSync(probe, { force: true })
-    return true
-  } catch { return false }
+function batchHint(w) {
+  bad(`[!] 宿主目录不可写（${w.code}）`)
+  if (w.message) warn('    ' + w.message)
+  if (w.hint) for (const line of String(w.hint).split('\n')) say(line)
 }
 
 /* ── verify ─────────────────────────────────────────────────────────── */

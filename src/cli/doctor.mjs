@@ -1,11 +1,12 @@
 // doctor：环境门。写 exe/asar 前必须过。
-import { existsSync, writeFileSync, rmSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
 import { listening, isAppRunning } from '../probe/alive.mjs'
 import { hookTargets, readHooks } from '../layers/hooks.mjs'
 import { isMac, isWin, MAC_BUNDLE, portListeners } from '../util/platform.mjs'
 import { verifySignature, signatureInfo, writableHint, CODESIGN } from '../util/codesign.mjs'
+import { writeProbe } from '../util/macperm.mjs'
 
 /** 扫所有全局 hooks.json，找出 `node <路径>` 里已经不存在的文件 */
 function danglingHooks(cfg) {
@@ -32,20 +33,18 @@ function danglingHooks(cfg) {
   return bad
 }
 
-/** 写 exe/asar 都要求宿主包可写；mac 上这一条最常见的坑是 /Applications 归 root */
+/** 写 exe/asar 都要求宿主包可写；mac 上这一条最常见的坑是「App 管理」TCC（EPERM） */
 function resourcesWritable(cfg) {
   if (!cfg.hostRoot) return { ok: false, detail: '宿主未找到' }
-  const probe = join(cfg.hostRoot, cfg.hostLayout?.resources || 'resources', '.agarmor-write-test')
-  try {
-    writeFileSync(probe, 'x')
-    rmSync(probe, { force: true })
-    return { ok: true, detail: '' }
-  } catch (e) {
-    const hint = isMac
-      ? `被权限挡住（${e.code || e.message}）→ sudo chown -R "$USER" "${cfg.hostRoot}"`
-      : '被占用或权限不足'
-    return { ok: false, detail: hint }
+  // 探针放在真正要写的目录里：binary 在 bin/ 下、asar 在 Resources/ 下，
+  // 只测 Resources 会漏掉"bin 单独被限制"的情形（虽然少见，但定位会跑偏）。
+  const dirs = [join(cfg.hostRoot, cfg.hostLayout?.resources || 'resources')]
+  if (cfg.binaryPath) dirs.unshift(dirname(cfg.binaryPath))
+  for (const dir of dirs) {
+    const p = writeProbe(dir)
+    if (!p.ok) return { ok: false, detail: `${p.code}  ${dir}${p.hint ? '\n' + p.hint : ''}`, probe: p }
   }
+  return { ok: true, detail: '' }
 }
 
 export async function run(cfg, { flags }) {
@@ -59,9 +58,11 @@ export async function run(cfg, { flags }) {
     cfg.binaryPath || (isMac ? '未探测到（应在 Contents/Resources/bin/ 下）' : '未找到（应在 resources/bin/ 下）'))
   push('app.asar', existsSync(cfg.asarPath || ''), cfg.asarPath || '')
 
-  // 可写性：在 resources 同目录试写临时文件（比只看进程名可靠）
+  // 可写性：往真正要写的目录里打一个探针。
+  // macOS 14+ 上这一步最常见的失败是「App 管理」TCC（EPERM），跟权限位无关 ——
+  // 所以必须在动手前就问清楚，而不是等 70 处补丁规划完、写临时文件时才炸。
   const w = resourcesWritable(cfg)
-  push('resources 可写', w.ok, w.detail)
+  push('宿主可写（动手前必过）', w.ok, w.detail)
 
   // 画像：没有这一项，写二进制那一步必然卡住（而且报错会误导成"锚点漂移"）
   try {
@@ -115,5 +116,9 @@ export async function run(cfg, { flags }) {
   const ok = items.every((i) => i.ok)
   if (flags.json) { console.log(JSON.stringify({ ok, platform: cfg.platform, items }, null, 2)); return ok ? EXIT.OK : EXIT.ACTION }
   for (const i of items) console.log(`${i.ok ? 'OK  ' : 'WARN'} ${i.name}${i.detail ? '  ' + i.detail : ''}`)
+  if (!ok) {
+    console.log('')
+    console.log('WARN 有环境项没过：写 exe/asar 前必须先解决（否则 install --apply 会在落盘那一步失败）')
+  }
   return ok ? EXIT.OK : EXIT.ACTION
 }

@@ -10,6 +10,7 @@ import { locateDefaultsModule, rewriteEndpoints, constantsOf } from '../host/asa
 import { injectBadge, MARK as BADGE_MARK } from './badge.mjs'
 import { isMac } from '../util/platform.mjs'
 import { resignBundle } from '../util/codesign.mjs'
+import { explainWriteError } from '../util/macperm.mjs'
 
 const localBase = (cfg) => `http://127.0.0.1:${cfg.divert.port}`
 
@@ -75,7 +76,15 @@ export function install(cfg, { apply = false, profile = null } = {}) {
   if (!apply) return { changed: false, planned: true }
 
   const tmp = cfg.asarPath + '.new'
-  atomicWrite(tmp, buf)
+  // 同 binary 层：写不进去先说人话（macOS 的 App 管理 TCC 是 EPERM，不是权限位）
+  try {
+    atomicWrite(tmp, buf)
+  } catch (e) {
+    const ex = explainWriteError(e, tmp)
+    log.error('ide: app.asar 写不进去 —— ' + ex.message)
+    if (ex.hint) for (const line of String(ex.hint).split('\n')) log.warn('  ' + line)
+    return { changed: false, reason: ex.code, hint: ex.hint }
+  }
   const v = verifyPacked(asar, tmp, { host: cfg.hostRoot, overrides, expectVersion: profile?.hostVersion || null })
   if (!v.ok) {
     log.error('ide: 宿主口径自检不过 —— ' + v.reasons.join(', '))

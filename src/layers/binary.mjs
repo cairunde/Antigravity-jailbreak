@@ -13,6 +13,7 @@ import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, origi
 import { clearStamp, writeStamp } from '../state/stamp.mjs'
 import { isMac } from '../util/platform.mjs'
 import { signAdhoc, resignBundle, verifySignature } from '../util/codesign.mjs'
+import { explainWriteError } from '../util/macperm.mjs'
 export const BINARY_LAYER = true
 
 /** 二进制层的显示名：日志里不许出现写死的 .exe（mac 上叫 language_server_macos_arm） */
@@ -169,7 +170,16 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   }
 
   const tmp = cfg.binaryPath + '.new'
-  atomicWrite(tmp, out)
+  // 写不进去要在**动手前**就说清楚：macOS 上最常见的是「App 管理」TCC（EPERM），
+  // 不是权限位，sudo chown 没用。这里把异常翻成人话，别抛栈。
+  try {
+    atomicWrite(tmp, out)
+  } catch (e) {
+    const ex = explainWriteError(e, tmp)
+    log.error('binary: 补丁写不进宿主目录 —— ' + ex.message)
+    if (ex.hint) for (const line of String(ex.hint).split('\n')) log.warn('  ' + line)
+    return { changed: false, reason: ex.code, hint: ex.hint }
+  }
   try { execFileSync('chmod', ['755', tmp], { stdio: 'ignore' }) } catch { /* win 上没 chmod，忽略 */ }
 
   // macOS：改过字节的 Mach-O 必须重签，否则 arm64 内核直接 SIGKILL（连自检都跑不起来）。

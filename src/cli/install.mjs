@@ -1,8 +1,10 @@
 // install：分层安装，默认 dry-run。每层先算 pending，0 就 noop。
+import { dirname, join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
 import { isHostRunning } from '../util/platform.mjs'
+import { writeProbe } from '../util/macperm.mjs'
 import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
 import * as hooks from '../layers/hooks.mjs'
@@ -27,6 +29,10 @@ export function run(cfg, { flags, opts }) {
   let blocked = 0
   let worst = EXIT.OK
   const rows = []
+
+  // 可写性只测一次（同一轮里 binary/ide 在同一个包内）
+  let writeGateCache = null
+  const writeGate = (dir) => (writeGateCache ??= writeProbe(dir))
 
   // 没有画像就去打二进制：形状门只会报 foreign/need-reanchor，
   // 让人误以为锚点漂了，其实是"这个版本压根还没有画像"。先把话说对。
@@ -57,6 +63,27 @@ export function run(cfg, { flags, opts }) {
       rows[rows.length - 1].deferred = true
       worst = Math.max(worst, EXIT.ACTION)
       continue
+    }
+
+    // 动手前先问一句"这个目录到底能不能写"。
+    // macOS 14+ 的「App 管理」TCC 会让写入返回 EPERM（不是权限位），
+    // 不先问就得等规划完 70 处补丁、写临时文件时才炸，白等一轮。
+    if (needsClosed) {
+      const dir = name === 'binary' && cfg.binaryPath
+        ? dirname(cfg.binaryPath)
+        : join(cfg.hostRoot || '', cfg.hostLayout?.resources || 'resources')
+      const g = writeGate(dir)
+      if (!g.ok) {
+        if (flags.apply) {
+          log.error(`${name}: 目标目录不可写（${g.code}）—— ${dir}`)
+          if (g.hint) for (const line of String(g.hint).split('\n')) log.warn('  ' + line)
+          rows[rows.length - 1].blocked = g.code
+          blocked++
+          worst = Math.max(worst, EXIT.ACTION)
+          continue
+        }
+        log.warn(`${name}: dry-run 照常出计划，但 --apply 会失败（${g.code}，见 agarmor doctor）`)
+      }
     }
 
     const r = name === 'update'
