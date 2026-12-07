@@ -10,6 +10,18 @@ export const OPTS = new Set([
 
 export class ArgError extends Error {}
 
+/** 有些开关属于脚本（scripts/*.mjs），敲到 CLI 上只会得到 "unknown flag" —— 直接说清归属 */
+export const SCRIPT_ONLY_FLAGS = {
+  'allow-armored': 'scripts/build-profile.mjs（以已装甲的二进制为基准，不推荐）',
+  from: 'scripts/build-profile.mjs --from=<源画像>',
+}
+
+function unknownFlag(name) {
+  const owner = SCRIPT_ONLY_FLAGS[name]
+  if (owner) return new ArgError(`--${name} 不是 CLI 开关，它属于 ${owner}`)
+  return new ArgError(`unknown flag --${name}`)
+}
+
 export function parseArgs(argv) {
   const flags = {}
   const opts = {}
@@ -21,7 +33,7 @@ export function parseArgs(argv) {
     const eq = body.indexOf('=')
     if (eq > 0) {
       const k = body.slice(0, eq)
-      if (!OPTS.has(k)) throw new ArgError(`unknown option --${k}`)
+      if (!OPTS.has(k)) throw unknownFlag(k)
       opts[k] = body.slice(eq + 1)
       continue
     }
@@ -33,7 +45,7 @@ export function parseArgs(argv) {
       i++
       continue
     }
-    throw new ArgError(`unknown flag --${body}`)
+    throw unknownFlag(body)
   }
   return { flags, opts, rest }
 }
@@ -50,7 +62,7 @@ export const USAGE = `agarmor <command> [options] [--app=<宿主目录|Antigravi
   install  [--apply] [--layer=]         分层安装（默认 dry-run）
   rehearse [--verbose]                  在临时副本上演练整套安装（零风险，不碰宿主）
   ensure   [--apply] [--force]          幂等自愈
-  rollback --layer=                      单层还原
+  rollback --layer=<层|all>              单层还原（baseline/rules/hooks/ide/binary）
   uninstall [--apply]                   全量逆放
   reanchor [--accept=|--accept-all]     重锚流水线
   divert   <start|stop|status>          改道代理

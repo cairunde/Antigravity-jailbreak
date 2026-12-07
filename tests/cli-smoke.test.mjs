@@ -226,3 +226,30 @@ test('脚本守门：二进制已是装甲态 → build-profile 拒绝生成', (
   assert.match(both, /--allow-armored/, '要给出绕过开关（诊断用）')
   assert.equal(existsSync(out), false, '拒绝时不许落盘')
 })
+
+test('CLI：rollback 不写 --layer 时，提示要给出 ide/binary（别再说什么"见 S4"）', () => {
+  const r = cli(['rollback'])
+  expectNoCrash('rollback(no layer)', r)
+  const both = r.out + '\n' + r.err
+  assert.match(both, /--layer=baseline\|rules\|hooks\|ide\|binary/, '要列出可用层：' + both)
+  assert.ok(!/见 S4/.test(both), '过时的提示不该再出现')
+  assert.match(both, /rollback --layer=binary/, '要给可直接复制的例子')
+})
+
+test('CLI：rollback --layer=binary 且原件丢失时，要说清"重装官方包"这条路', () => {
+  const r = cli(['rollback', '--layer=binary'])
+  expectNoCrash('rollback(binary)', r)
+  const both = r.out + '\n' + r.err
+  assert.match(both, /no-original|原件备份不在/, '要说清是原件丢了：' + both)
+  assert.match(both, /重装 Antigravity|官方安装包/, '要给出恢复路径')
+  assert.equal(r.code, 1, '这是"需处理"，不是崩溃')
+})
+
+test('CLI：把脚本开关敲到 CLI 上时，错误要指明归属', () => {
+  const r = cli(['rollback', '--allow-armored'])
+  expectNoCrash('unknown script flag', r)
+  const both = r.out + '\n' + r.err
+  assert.match(both, /--allow-armored 不是 CLI 开关/, both)
+  assert.match(both, /scripts\/build-profile\.mjs/, '要说明它属于哪个脚本')
+  assert.equal(r.code, 2, '参数错误是致命退出码')
+})
