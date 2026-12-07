@@ -83,8 +83,10 @@ export function explainWriteError(err, target, { plat = PLATFORM } = {}) {
  * 这才是 doctor / 安装前该问的问题 —— 比看权限位准，也比打一半补丁再失败便宜。
  */
 export function writeProbe(dir, { plat = PLATFORM } = {}) {
-  if (!dir) return { ok: false, code: 'no-dir', message: '目录不存在' }
-  if (!existsSync(dir)) return { ok: false, code: 'missing', message: '目录不存在：' + dir }
+  if (!dir) return { ok: false, code: 'no-dir', message: '目录不存在', hint: '宿主路径没解析出来：用 --app=<目录|Antigravity.app> 指定' }
+  if (!existsSync(dir)) {
+    return { ok: false, code: 'missing', message: '目录不存在：' + dir, hint: '宿主路径不对（该目录没有 language_server / app.asar）：用 --app 指定正确位置' }
+  }
   const probe = String(dir).replace(/[\\/]+$/, '') + sep + '.agarmor-write-probe'
   try {
     const fd = openSync(probe, 'w')

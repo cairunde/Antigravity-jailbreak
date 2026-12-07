@@ -137,7 +137,7 @@ cd Antigravity-jailbreak
 
 **Windows**：双击 **`安装.cmd`** ——预检环境、关掉 Antigravity、逐层安装、起代理、注册开机自启、重启自检，一条龙全自动。
 
-**macOS**：双击 **`安装.command`**（或 `./install.sh`）——同样一条龙，额外做两件 Windows 不需要的事：给补丁后的二进制与整个 `.app` 做 **ad-hoc 重签**（不然 Apple Silicon 内核直接拒跑），以及用 **LaunchAgent** 登记开机自启。
+**macOS**：双击 **`安装.command`**（或 `./install.sh`）——一条命令搞定全部。它会**先在临时副本上演练整套安装**（`agarmor rehearse`，零风险、不碰宿主），全过才动真格；然后依次完成分层安装、**ad-hoc 重签**（不然 Apple Silicon 内核直接拒跑）、起代理、**LaunchAgent** 登记自启、启动自检。演练失败时宿主一个字节都不会被改，也不会留半装状态。
 
 > `/Applications` 归 root 时安装会在预检阶段就停住并给出 `sudo chown` 或 `--app=~/Applications/…` 两种解法，不会装到一半失败。
 > macOS 的差异、签名机制与排障见 [macOS 版](docs/05-macOS.md)。

@@ -86,8 +86,9 @@ export function install(cfg, { apply = false, profile = null } = {}) {
   }
   const v = verifyPacked(asar, tmp, {
     host: cfg.hostRoot,
-    // unpacked 跟 asar 同级（mac 上是 Contents/Resources/app.asar.unpacked）
-    unpackedDir: join(dirname(cfg.asarPath), 'app.asar.unpacked'),
+    // unpacked 跟 asar 同级（mac 上是 Contents/Resources/app.asar.unpacked）；
+    // 演练时会把 cfg.unpackedDir 指到宿主那份（只读），免得复制几百 MB
+    unpackedDir: cfg.unpackedDir || join(dirname(cfg.asarPath), 'app.asar.unpacked'),
     overrides,
     expectVersion: profile?.hostVersion || null,
   })

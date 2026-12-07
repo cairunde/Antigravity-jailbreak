@@ -75,7 +75,16 @@ cd Antigravity-jailbreak
 ./install.sh
 ```
 
-装的流程和 Windows 一致：预检 → 关应用 → 逐层安装 → 起代理 → 登记自启 → 启动自检。
+装的流程：预检 → 关应用 → **演练** → 逐层安装 → 起代理 → 登记自启 → 启动自检。
+
+**演练（`agarmor rehearse`）是 mac 这条链的核心**：把 `app.asar` / `language_server` / `app-update.yml` 复制到 `state/rehearsal/` 下（APFS 上是 `cp -c` 写时克隆，秒级），在副本上真跑一遍 binary / ide / update 三层 —— 含 ad-hoc 重签、`--stamp` 自检、替换前预演 verify、asar 四条自检、冻结回读。全过才动真宿主；不过就停在那儿，**宿主一个字节都没改**。
+
+```bash
+node bin/agarmor.mjs rehearse            # 只演练，不动宿主
+node bin/agarmor.mjs rehearse --json     # 机器可读
+```
+
+只在真机上才发生的两件事，演练用等价手段覆盖：整包重签（`codesign --deep`）跳过，但二进制本身照样单签；`app.asar.unpacked` 直接指向宿主那份（只读），不复制几百 MB。
 
 装在非默认位置：
 

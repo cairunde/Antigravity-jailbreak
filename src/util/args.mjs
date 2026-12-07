@@ -48,6 +48,7 @@ export const USAGE = `agarmor <command> [options] [--app=<宿主目录|Antigravi
   doctor   [--json]                     环境门
   host probe [--json]                   宿主画像 / 锚点存活 / 形状门
   install  [--apply] [--layer=]         分层安装（默认 dry-run）
+  rehearse [--verbose]                  在临时副本上演练整套安装（零风险，不碰宿主）
   ensure   [--apply] [--force]          幂等自愈
   rollback --layer=                      单层还原
   uninstall [--apply]                   全量逆放

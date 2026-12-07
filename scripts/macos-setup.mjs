@@ -163,6 +163,18 @@ export async function install(argv = []) {
   run(['app', 'stop', ...appArgs], { inherit: false })
   await sleep(3000)
 
+  // 先演练：在临时副本上把整套安装跑一遍（零风险）。
+  // 这一步的意义是"失败不花你代价"——真机上装一次要几分钟，还要承担回滚风险。
+  say('')
+  info('[*] 演练（临时副本上真跑一遍，不碰宿主）')
+  if (run(['rehearse', ...appArgs]).code !== 0) {
+    say('')
+    bad('[×] 演练没过 —— 宿主一个字节都没改，不会留下半装状态。')
+    warn('    按上面 FAIL 那一层的提示处理后，重跑 ./install.sh 即可（已对齐的步骤会跳过）。')
+    await pause()
+    return 1
+  }
+
   say('')
   info('[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / 冻结更新器）')
   const inst = run(['install', '--apply', '--force', ...appArgs])

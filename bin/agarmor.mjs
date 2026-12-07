@@ -42,6 +42,7 @@ async function main(argv) {
         return r.ok ? EXIT.OK : EXIT.ACTION
       })
       case 'install': return (await import('../src/cli/install.mjs')).run(cfg, { flags, opts })
+      case 'rehearse': return (await import('../src/cli/rehearse.mjs')).run(cfg, { flags, opts })
       case 'ensure': return (await import('../src/cli/ensure.mjs')).run(cfg, { flags, opts })
       case 'rollback': return (await import('../src/cli/rollback.mjs')).run(cfg, { flags, opts })
       case 'uninstall': return (await import('../src/cli/uninstall.mjs')).run(cfg, { flags, opts })

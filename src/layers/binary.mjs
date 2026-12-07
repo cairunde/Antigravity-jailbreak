@@ -100,9 +100,28 @@ function sleepSync(ms) {
   try { execFileSync(process.execPath, ['-e', `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,${ms})`], { stdio: 'ignore' }) } catch { /* 尽力 */ }
 }
 
-/** 两次自检失败是不是"同一种失败"：同信号或错误文本前 80 字相同 */
-function sameFailure(a, b) {
-  if (a.signal && b.signal) return a.signal === b.signal
+/**
+ * 两次自检失败是不是"同一种失败"—— 决定"跳过自检"还是"拒绝替换"。
+ *
+ * 真机教训（Windows 假二进制）：同一个文件复制成 `.probe` 报 EFTYPE，
+ * 复制成 `.exe` 报 UNKNOWN —— 同一件事两种错误码。所以不能靠字面比较：
+ * 先看"有没有真的启动起来"，再看信号，再看错误码，最后才退到文本。
+ */
+export function sameFailure(a, b) {
+  // 1) 都被信号打死（macOS 上签名失效就是这样）
+  if (a.signal || b.signal) return (a.signal || null) === (b.signal || null)
+  // 2) 两边都没能真正启动（status 为 null = spawn 级失败）：说明这份文件在这台机器上
+  //    根本执行不了，与补丁无关 —— 同一种"自检做不了"
+  const noSpawn = (x) => x.status === null || x.status === undefined
+  if (noSpawn(a) && noSpawn(b)) return true
+  // 3) 两边都跑起来了但都非 0，且至少一边看着像"这个开关不存在"
+  const flaggy = (s) => /flag provided but not defined|unknown (flag|option)|unrecognized (flag|option)|invalid flag|Usage of/i.test(String(s || ''))
+  if (!noSpawn(a) && !noSpawn(b) && a.status !== 0 && b.status !== 0 && (flaggy(a.err) || flaggy(b.err))) return true
+  // 4) 退回错误码比较（EFTYPE / ENOENT / EACCES…），最后才是文本
+  const codes = (s) => (String(s || '').match(/\bE[A-Z]{3,}\b/g) || []).join(',')
+  const ca = codes(a.err)
+  const cb = codes(b.err)
+  if (ca && cb) return ca === cb
   const norm = (s) => String(s || '').split('\n')[0].trim().slice(0, 80)
   return norm(a.err) === norm(b.err)
 }
@@ -260,7 +279,8 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   log.ok(`binary: 已写入（${how}），${applied} 处 / ${d.bytes} 字节`)
 
   // macOS：换掉了包内文件 → 包封印失效，整包重签（顺带把新二进制的签名一起钉进封印）
-  if (isMac) {
+  // 演练（cfg.rehearsal）时临时目录里没有真 bundle：二进制已在自检前单签过，这一步跳过
+  if (isMac && !cfg.rehearsal) {
     const rg = resignBundle(cfg.appBundlePath, { why: 'binary' })
     if (!rg.ok) {
       log.error('binary: 整包重签失败 —— ' + (rg.error || rg.reason) + (rg.hint ? '\n  ' + rg.hint : ''))
@@ -276,7 +296,7 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
     const orig = origKey ? getOriginal(cfg, origKey) : null
     if (orig) {
       atomicWrite(cfg.binaryPath, orig.buf)
-      if (isMac) resignBundle(cfg.appBundlePath, { why: 'binary-rollback' })
+      if (isMac && !cfg.rehearsal) resignBundle(cfg.appBundlePath, { why: 'binary-rollback' })
       log.warn('binary: 已回滚到原件')
     }
     return { changed: true, reason: 'verify-failed', reasons: v.reasons }
