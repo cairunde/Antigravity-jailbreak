@@ -2,7 +2,7 @@
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
-import { processRunning } from '../probe/alive.mjs'
+import { isHostRunning } from '../util/platform.mjs'
 import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
 import * as hooks from '../layers/hooks.mjs'
@@ -38,7 +38,7 @@ export function run(cfg, { flags, opts }) {
 
     // 写 exe/asar 期间应用得关掉；--force 可越过（exe 仍可能被占，会走 locked 分支）
     const needsClosed = name === 'ide' || name === 'binary'
-    if (needsClosed && processRunning('Antigravity.exe').running && !flags.force) {
+    if (needsClosed && isHostRunning() && !flags.force) {
       log.warn(`${name}: Antigravity 正在运行 → deferred（--force 可越过）`)
       rows[rows.length - 1].deferred = true
       worst = Math.max(worst, EXIT.ACTION)

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   guidelineEdits, renameEdits, scanGuidelines, findSentences, rollbackTable, GUIDELINE_TARGETS, RENAME_TARGETS,
 } from '../src/layers/guidelines.mjs'
@@ -67,9 +68,21 @@ test('回滚表：逐条记区间，能按表回填', () => {
   assert.equal(restored.toString('utf8'), buf.toString('utf8'), '按表回填应与原件完全一致')
 })
 
-test('真 exe：要么靶子全命中，要么已经清干净', (t) => {
-  const exe = (process.env.LOCALAPPDATA || '') + '\\Programs\\antigravity\\resources\\bin\\language_server.exe'
-  if (!existsSync(exe)) { t.skip('没装 Antigravity'); return }
+test('真宿主二进制：要么靶子全命中，要么已经清干净', (t) => {
+  // 平台无关地找那份 language_server：Windows 是固定名，macOS 带架构后缀要探测
+  const root = process.platform === 'darwin'
+    ? ['/Applications/Antigravity.app', join(process.env.HOME || '', 'Applications', 'Antigravity.app')].find(existsSync)
+    : join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity')
+  if (!root) { t.skip('没装 Antigravity'); return }
+  let exe = null
+  if (process.platform === 'darwin') {
+    const bin = join(root, 'Contents', 'Resources', 'bin')
+    const names = existsSync(bin) ? readdirSync(bin).filter((n) => n.startsWith('language_server')) : []
+    exe = names.length ? join(bin, names[0]) : null
+  } else {
+    exe = join(root, 'resources', 'bin', 'language_server.exe')
+  }
+  if (!exe || !existsSync(exe)) { t.skip('没装 Antigravity'); return }
   const buf = readFileSync(exe)
   if (scanGuidelines(buf).clean) {
     // 已经是打过补丁的状态：只要求"清得干净"，不再要求还能命中

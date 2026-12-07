@@ -1,7 +1,7 @@
 // L5 二进制层：等长补丁（marker 幂等、内容寻址原件、verify 不过自动还原）
 import { existsSync, readFileSync, renameSync, copyFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
+import { join, basename } from 'node:path'
 import { atomicWrite, sha256, writeJson } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
 import { applyEdits, diffRanges, changesWithin, resolveOverlaps } from '../util/bytes.mjs'
@@ -11,10 +11,17 @@ import { verifyBinary } from '../host/verify.mjs'
 import { shapeGate, OWN_MARKER_DEFAULT } from '../host/profile.mjs'
 import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, originalKeyFor } from '../state/backups.mjs'
 import { clearStamp, writeStamp } from '../state/stamp.mjs'
+import { isMac } from '../util/platform.mjs'
+import { signAdhoc, resignBundle, verifySignature } from '../util/codesign.mjs'
 export const BINARY_LAYER = true
 
+/** 二进制层的显示名：日志里不许出现写死的 .exe（mac 上叫 language_server_macos_arm） */
+export const binaryName = (cfg) => (cfg?.binaryPath ? basename(cfg.binaryPath) : isMac ? 'language_server' : 'language_server.exe')
+
 export function status(cfg, profile) {
-  if (!existsSync(cfg.binaryPath)) return { layer: 'binary', pending: 1, notes: ['binary-missing'] }
+  if (!cfg.binaryPath || !existsSync(cfg.binaryPath)) {
+    return { layer: 'binary', pending: 1, notes: [isMac ? 'binary-missing(language_server_macos_*)' : 'binary-missing'] }
+  }
   const buf = readFileSync(cfg.binaryPath)
   const g = shapeGate(cfg, profile, buf)
   const v = verifyBinary(cfg, profile)
@@ -27,29 +34,76 @@ export function status(cfg, profile) {
   return { layer: 'binary', pending: notes.length, notes, shape: g.shape, covered: g.pending, total: g.total }
 }
 
-/** 活体自检：补丁文件先跑 `--stamp`，rc≠0 说明打废了 */
-export function stampCheck(exePath, { timeoutMs = 15000 } = {}) {
-  try {
-    const out = execFileSync(exePath, ['--stamp'], { timeout: timeoutMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-    return { ok: true, out: String(out).trim().split('\n')[0] || 'ok' }
-  } catch (e) {
-    return { ok: false, err: (e.stderr || e.message || '').toString().slice(0, 200) }
+/** 活体自检：补丁文件先跑 `--stamp`，rc≠0 说明打废了
+ *
+ *  macOS 两个特例，都必须在"不替换"之前区分出来，否则会把好补丁判死：
+ *  - 签名失效 → 内核 SIGKILL（signal='SIGKILL'）→ ad-hoc 重签后重试一次；
+ *    这是移植到 mac 后最常见的一种"看起来打废了其实只是没签名"。
+ *  - 该版本根本没有 --stamp 开关 → stderr 是 flag 解析错误，判 unsupported 而不是 fail，
+ *    调用方只告警不拦截（否则 mac 上永远装不进去）。
+ */
+export function stampCheck(exePath, { timeoutMs = 15000, sign = true } = {}) {
+  const attempt = () => {
+    try {
+      const out = execFileSync(exePath, ['--stamp'], { timeout: timeoutMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+      return { ok: true, out: String(out).trim().split('\n')[0] || 'ok' }
+    } catch (e) {
+      return {
+        ok: false,
+        signal: e.signal || null,
+        status: e.status,
+        err: (e.stderr || e.message || '').toString().slice(0, 400),
+      }
+    }
   }
+  let r = attempt()
+  if (r.ok) return r
+  if (isMac && sign && (r.signal === 'SIGKILL' || r.signal === 'SIGTRAP')) {
+    const s = signAdhoc(exePath)
+    if (s.ok) {
+      const again = attempt()
+      if (again.ok) return { ...again, signed: true }
+      r = again
+    } else {
+      return { ok: false, err: 'codesign 失败: ' + (s.error || '') + ' | 自检: ' + r.err }
+    }
+  }
+  if (/flag provided but not defined|unknown (flag|option)|unrecognized (flag|option)|invalid flag|Usage of/i.test(r.err || '')) {
+    return { ok: true, out: 'stamp-unsupported', unsupported: true }
+  }
+  return r
 }
 
 function swapInto(cfg, tmp) {
-  // 运行中的 exe 会锁文件：先重试重命名（参考包的做法），再覆盖写，最后留 .new 等重启
+  // 运行中的二进制会锁文件（Windows）；mac/Linux 是 rename 语义，成功率高但不代表一定行
   for (let i = 0; i < 8; i++) {
-    try { renameSync(tmp, cfg.binaryPath); return 'renamed' } catch { sleepSync(400) }
+    try { renameSync(tmp, cfg.binaryPath); ensureExecutable(cfg.binaryPath); return 'renamed' } catch { sleepSync(400) }
   }
   for (let i = 0; i < 3; i++) {
-    try { copyFileSync(tmp, cfg.binaryPath); rmSync(tmp, { force: true }); return 'copied' } catch { sleepSync(400) }
+    try {
+      copyFileSync(tmp, cfg.binaryPath)
+      ensureExecutable(cfg.binaryPath)
+      rmSync(tmp, { force: true })
+      return 'copied'
+    } catch { sleepSync(400) }
   }
   return 'locked'
 }
 
+/** 覆盖写不继承可执行位；POSIX 上补一次，否者写进去的是个"存在但不能跑"的文件 */
+function ensureExecutable(p) {
+  if (isMac) { try { execFileSync('chmod', ['755', p], { stdio: 'ignore' }) } catch { /* 尽力 */ } }
+}
+
 function sleepSync(ms) {
   try { execFileSync(process.execPath, ['-e', `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,${ms})`], { stdio: 'ignore' }) } catch { /* 尽力 */ }
+}
+
+/** 两次自检失败是不是"同一种失败"：同信号或错误文本前 80 字相同 */
+function sameFailure(a, b) {
+  if (a.signal && b.signal) return a.signal === b.signal
+  const norm = (s) => String(s || '').split('\n')[0].trim().slice(0, 80)
+  return norm(a.err) === norm(b.err)
 }
 
 export function install(cfg, { apply = false, profile, force = false } = {}) {
@@ -116,32 +170,75 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
 
   const tmp = cfg.binaryPath + '.new'
   atomicWrite(tmp, out)
+  try { execFileSync('chmod', ['755', tmp], { stdio: 'ignore' }) } catch { /* win 上没 chmod，忽略 */ }
 
-  // 落盘前先证明这个 exe 还能跑起来（--stamp 是宿主自带的构建信息开关）
-  const st = stampCheck(tmp)
+  // macOS：改过字节的 Mach-O 必须重签，否则 arm64 内核直接 SIGKILL（连自检都跑不起来）。
+  // 顺序不能反：先签、再自检、再落盘。
+  let preSigned = null
+  if (isMac) {
+    preSigned = signAdhoc(tmp)
+    if (!preSigned.ok) {
+      log.error('binary: ad-hoc 重签失败，不替换。' + (preSigned.error || ''))
+      try { rmSync(tmp, { force: true }) } catch {}
+      return { changed: false, reason: 'codesign-failed', error: preSigned.error }
+    }
+    log.info('binary: 已 ad-hoc 重签（stamp 自检前）')
+  }
+
+  // 落盘前先证明这个可执行文件还能跑起来（--stamp 是宿主自带的构建信息开关）
+  let st = stampCheck(tmp, { sign: !isMac })
+  if (!st.ok) {
+    // 判别"补丁打坏了"还是"这个平台的二进制压根没有 --stamp"：
+    // 拿磁盘上那份**未打补丁**的原件跑同一条自检，同样失败就说明是后者。
+    const baseline = stampCheck(cfg.binaryPath, { sign: false })
+    if (!baseline.ok && sameFailure(baseline, st)) {
+      log.warn('binary: 原件跑 --stamp 也是同样的失败 → 该版本不支持这个开关，跳过活体自检')
+      st = { ok: true, unsupported: true, out: 'baseline-also-fails' }
+    }
+  }
   if (!st.ok) {
     log.error('binary: --stamp 自检失败，不替换。' + (st.err || ''))
     try { rmSync(tmp, { force: true }) } catch {}
     return { changed: false, reason: 'stamp-failed' }
   }
-  log.ok('binary: --stamp 自检通过（' + st.out + '）')
+  if (st.unsupported) log.warn('binary: 跳过活体自检（' + st.out + '）—— 等长不变式仍然是硬的')
+  else log.ok('binary: --stamp 自检通过（' + st.out + '）')
 
   const how = swapInto(cfg, tmp)
   if (how === 'locked') {
-    log.error('binary: 写不进去（language_server 占着 exe）—— 退出 Antigravity 后跑 ensure --apply')
+    log.error('binary: 写不进去（' + binaryName(cfg) + ' 正被占用）—— 退出 Antigravity 后跑 ensure --apply')
     return { changed: false, reason: 'locked', staged: tmp }
   }
   log.ok(`binary: 已写入（${how}），${applied} 处 / ${d.bytes} 字节`)
+
+  // macOS：换掉了包内文件 → 包封印失效，整包重签（顺带把新二进制的签名一起钉进封印）
+  if (isMac) {
+    const rg = resignBundle(cfg.appBundlePath, { why: 'binary' })
+    if (!rg.ok) {
+      log.error('binary: 整包重签失败 —— ' + (rg.error || rg.reason) + (rg.hint ? '\n  ' + rg.hint : ''))
+      log.warn('binary: 补丁已落盘但签名不完整，应用可能起不来；先跑 agarmor rollback --layer=binary 还原后再试')
+      return { changed: true, reason: 'resign-failed', edits: applied, resign: rg }
+    }
+    log.ok('binary: 整包已重签（ad-hoc' + (rg.keptEntitlements ? '，保留 entitlements' : '') + '）')
+  }
 
   const v = verifyBinary(cfg, profile, { planned: { edits: plan.edits, original: buf } })
   if (!v.clean) {
     log.error('binary: verify 不过 —— 自动还原。' + v.reasons.join(', '))
     const orig = origKey ? getOriginal(cfg, origKey) : null
-    if (orig) { atomicWrite(cfg.binaryPath, orig.buf); log.warn('binary: 已回滚到原件') }
+    if (orig) {
+      atomicWrite(cfg.binaryPath, orig.buf)
+      if (isMac) resignBundle(cfg.appBundlePath, { why: 'binary-rollback' })
+      log.warn('binary: 已回滚到原件')
+    }
     return { changed: true, reason: 'verify-failed', reasons: v.reasons }
   }
   writeStamp(cfg, { layers: { binary: { hash: sha256(out), version: profile.hostVersion } } })
   log.ok('binary: verify clean')
+  if (isMac) {
+    const sv = verifySignature(cfg.appBundlePath, { deep: true })
+    if (!sv.ok) log.warn('binary: 签名校验没过（应用可能被 Gatekeeper 拦）—— ' + (sv.err || '').slice(0, 200))
+  }
   log.warn('binary: 需要重启 Antigravity 才生效')
   return { changed: true, edits: applied }
 }
@@ -150,6 +247,11 @@ export function rollback(cfg, profile) {
   const marker = profile?.binary?.marker || OWN_MARKER_DEFAULT
   const hit = restoreOriginal(cfg, cfg.binaryPath, marker)
   if (!hit) return { restored: false, reason: 'no-original' }
+  // macOS：原件是 Google 签的原字节，写回去要重签整包才认（否则内核拒跑）
+  if (isMac) {
+    const rg = resignBundle(cfg.appBundlePath, { why: 'binary-rollback' })
+    if (!rg.ok) log.warn('binary: 还原后重签失败 ' + (rg.error || rg.reason) + (rg.hint ? '\n  ' + rg.hint : ''))
+  }
   clearStamp(cfg)
   return { restored: true }
 }

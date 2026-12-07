@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJson, sha256File } from '../util/fs.mjs'
-import { hostVersion, listProfiles, profilePath } from '../util/paths.mjs'
+import { hostVersion, listProfiles, profileCandidates } from '../util/paths.mjs'
 
 export const OWN_MARKER_DEFAULT = '**[ARMOR v3]'
 
@@ -17,13 +17,14 @@ export const FOREIGN_MARKERS = [
 export function loadProfile(cfg, version = null) {
   const v = version || hostVersion(cfg.hostRoot)
   if (!v) return { ok: false, error: 'host-version-unknown' }
-  const p = profilePath(cfg, v)
-  if (!existsSync(p)) {
-    return { ok: false, error: 'no-profile', version: v, known: listProfiles(cfg) }
+  // 平台专属画像优先，其次跨平台兜底（mac 上常常只有 Windows 那份，交给形状门判 near/foreign）
+  for (const p of profileCandidates(cfg, v)) {
+    if (!existsSync(p)) continue
+    const profile = readJson(p, null)
+    if (!profile) return { ok: false, error: 'profile-unreadable', version: v, path: p }
+    return { ok: true, version: v, profile, path: p, fallback: p !== profileCandidates(cfg, v)[0] }
   }
-  const profile = readJson(p, null)
-  if (!profile) return { ok: false, error: 'profile-unreadable', version: v }
-  return { ok: true, version: v, profile, path: p }
+  return { ok: false, error: 'no-profile', version: v, known: listProfiles(cfg) }
 }
 
 /** 外层判定：宿主文件在不在、是不是我们要的那个东西 */

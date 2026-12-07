@@ -1,0 +1,21 @@
+# 行尾纪律（跨平台协作的全部意义都在这一张表上）
+#
+# macOS 侧的入口脚本如果是 CRLF，双击运行会死在：
+#   /bin/bash^M: bad interpreter: No such file or directory
+# 所以 .sh / .command 一律强制 LF —— 不依赖使用者的 core.autocrlf。
+#
+# 反过来，Windows 的 .cmd / .ps1 保持 CRLF 更保险（老版本 cmd.exe 对 LF 的容忍度不统一）。
+
+* text=auto
+
+*.sh      text eol=lf
+*.command text eol=lf
+*.mjs     text eol=lf
+*.cjs     text eol=lf
+
+*.ps1     text eol=crlf
+*.cmd     text eol=crlf
+
+*.png     binary
+*.webp    binary
+*.b64     binary

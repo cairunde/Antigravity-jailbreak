@@ -1,19 +1,21 @@
 // 探活：落盘 exe/asar 之后必须能证明宿主还活着、且 LS 连的是 divert
-import { execFileSync } from 'node:child_process'
+//
+// processRunning 的 spec 由平台层定义：Windows 比映像名，macOS 比执行体 basename。
+// 调用方要判"宿主在跑"请直接用 isAppRunning()/isLsRunning()，别写死 .exe。
+import {
+  processRunning as platformProcessRunning, listening as platformListening,
+  isAppRunning, isLsRunning, processList, matchProcess,
+} from '../util/platform.mjs'
 
-export function processRunning(name) {
-  try {
-    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${name}`, '/NH'], { encoding: 'utf8' })
-    return { running: /\.exe|image name/i.test(out) && !/no tasks/i.test(out), raw: out.split(/\r?\n/)[0] || '' }
-  } catch (e) { return { running: false, error: e.message } }
+export { isAppRunning, isLsRunning, processList, matchProcess }
+
+export function processRunning(spec) {
+  const r = platformProcessRunning(spec)
+  return { running: r.running, pids: r.pids, raw: r.raw }
 }
 
 export function listening(port) {
-  try {
-    const out = execFileSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8' })
-    const hit = out.split(/\r?\n/).find((l) => l.includes(':' + port) && /LISTENING/i.test(l))
-    return { listening: Boolean(hit), line: hit ? hit.trim() : null }
-  } catch (e) { return { listening: false, error: e.message } }
+  return platformListening(port)
 }
 
 /** 一条最小请求：能拿到 200 或 401（鉴权错）都说明通道在 */
@@ -27,8 +29,8 @@ export async function probeHttp(url, { timeoutMs = 8000 } = {}) {
 }
 
 export async function aliveReport(cfg) {
-  const app = processRunning('Antigravity.exe')
-  const ls = processRunning('language_server.exe')
+  const app = { running: isAppRunning() }
+  const ls = { running: isLsRunning() }
   const divert = listening(cfg.divert?.port ?? 50100)
   const http = divert.listening ? await probeHttp(`http://127.0.0.1:${cfg.divert?.port ?? 50100}/__agarmor_alive`) : { ok: false }
   const reasons = []

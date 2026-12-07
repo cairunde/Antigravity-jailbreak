@@ -1,5 +1,5 @@
 // reanchor：死锚重绑流水线。默认 dry-run 只出候选，accept 才写回画像。
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
@@ -13,6 +13,10 @@ import { skeletonOf } from '../host/reanchor/normalize.mjs'
 export function run(cfg, { flags, opts }) {
   const prof = loadProfile(cfg)
   if (!prof.ok) { log.error('画像不可用: ' + prof.error); return EXIT.FATAL }
+  if (!cfg.binaryPath || !existsSync(cfg.binaryPath)) {
+    log.error('binary 不存在：' + (cfg.binaryPath || '未探测到 language_server（mac 看 Contents/Resources/bin/）'))
+    return EXIT.FATAL
+  }
   const buf = readFileSync(cfg.binaryPath)
   const profile = prof.profile
 

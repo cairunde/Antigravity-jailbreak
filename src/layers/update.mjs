@@ -9,15 +9,18 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { atomicWrite, copyAtomic, readText } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
+import {
+  isMac, hostsPath as platformHostsPath, setReadonly as platformSetReadonly, updaterPendingDirs,
+} from '../util/platform.mjs'
 
 export const FROZEN_URL = 'http://127.0.0.1:1/manifest/'
 const FROZEN_RE = /^url:\s*http:\/\/127\.0\.0\.1/m
 const UPDATE_DOMAIN = 'antigravity-hub-auto-updater-974169037036.us-central1.run.app'
 const HOSTS_MARK = '# AG-ARMOR freeze'
 
-export const ymlPath = (cfg) => join(cfg.hostRoot || '', 'resources', 'app-update.yml')
+export const ymlPath = (cfg) => cfg.updateYmlPath || join(cfg.hostRoot || '', 'resources', 'app-update.yml')
 const pristinePath = (cfg) => join(cfg.stateDir, 'update-freeze-PRISTINE', 'app-update.yml.orig')
-const pendingDir = (cfg) => join(process.env.LOCALAPPDATA || '', 'antigravity-updater', 'pending')
+const pendingDirs = () => updaterPendingDirs()
 
 export function status(cfg) {
   const p = ymlPath(cfg)
@@ -34,18 +37,8 @@ export function status(cfg) {
 }
 
 function setReadonly(p, ro) {
-  try {
-    const fs = require_fs()
-    // Windows: 用一遍属性切换（node 没有 chmod 只读语义，只能靠 attrib）
-    fs.execFileSync('attrib', [ro ? '+R' : '-R', p], { stdio: 'ignore' })
-    return true
-  } catch { return false }
+  try { return platformSetReadonly(p, ro) && true } catch { return false }
 }
-
-function require_fs() {
-  return { execFileSync: execFileSyncRef }
-}
-import { execFileSync as execFileSyncRef } from 'node:child_process'
 
 export function freeze(cfg, { apply = false, withHosts = false, withAcl = false } = {}) {
   const p = ymlPath(cfg)
@@ -73,9 +66,9 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   log.ok('update: 回读校验通过')
   setReadonly(p, true)
 
-  // pending 安装包挪走，防下次静默安装
-  const pend = pendingDir(cfg)
-  if (existsSync(pend)) {
+  // pending 安装包挪走，防下次静默安装（位置按平台走：LOCALAPPDATA / ~/Library/Caches）
+  for (const pend of pendingDirs()) {
+    if (!existsSync(pend)) continue
     const dst = join(cfg.stateDir, 'update-freeze-pending', String(Date.now()))
     try { copyAtomicDir(pend, dst); rmSync(pend, { recursive: true, force: true }); log.ok('update: pending 已挪走 -> ' + dst) } catch (e) { log.warn('update: pending 挪走失败 ' + e.message) }
   }
@@ -85,26 +78,26 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   return { ok: true, frozen: true }
 }
 
-/** 可选加固：hosts 里把更新域指到 127.0.0.1（需要管理员，非管理员只提示） */
+/** 可选加固：hosts 里把更新域指到 127.0.0.1（需要管理员/sudo，非管理员只提示） */
 export function blockUpdateHost({ apply = false } = {}) {
-  const hosts = join(process.env.WINDIR || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
+  const hosts = platformHostsPath()
   if (!existsSync(hosts)) { log.warn('update: hosts 不存在，跳过'); return { ok: false, reason: 'no-hosts' } }
   const cur = readText(hosts)
   if (cur.includes(UPDATE_DOMAIN)) { log.info('update: hosts 已有拦截（幂等）'); return { ok: true, already: true } }
-  if (!apply) { log.info('update: 待写 hosts -> 127.0.0.1 ' + UPDATE_DOMAIN); return { ok: true, planned: true } }
+  if (!apply) { log.info('update: 待写 hosts -> 127.0.0.1 ' + UPDATE_DOMAIN + (isMac ? '（需要 sudo）' : '')); return { ok: true, planned: true } }
   try {
     atomicWrite(hosts, cur.trimEnd() + '\n127.0.0.1 ' + UPDATE_DOMAIN + ' ' + HOSTS_MARK + '\n')
     log.ok('update: hosts 已拦截更新域')
     return { ok: true, changed: true }
   } catch (e) {
-    log.warn('update: hosts 写入失败（多半非管理员）' + e.message)
+    log.warn('update: hosts 写入失败（' + (isMac ? '需要 sudo：sudo agarmor update freeze --with-hosts' : '多半非管理员') + '）' + e.message)
     return { ok: false, reason: 'hosts-denied' }
   }
 }
 
 /** 解冻时把我们加的那行 hosts 摘掉（只摘带标记的行） */
 export function unblockUpdateHost({ apply = false } = {}) {
-  const hosts = join(process.env.WINDIR || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
+  const hosts = platformHostsPath()
   if (!existsSync(hosts)) return { ok: false, reason: 'no-hosts' }
   const cur = readText(hosts)
   if (!cur.includes(HOSTS_MARK)) return { ok: true, already: true }
@@ -117,11 +110,18 @@ export function unblockUpdateHost({ apply = false } = {}) {
   } catch (e) { log.warn('update: hosts 摘除失败 ' + e.message); return { ok: false, reason: 'hosts-denied' } }
 }
 
-/** 可选加固：ACL 拒写（需要管理员），解冻时摘掉
+/** 可选加固：拒写（Windows 用 ACL，macOS 用 chmod 去掉 owner 写位），解冻时摘掉
  *
  * 只拒「写数据 / 追加」两项，**不能拒整个 (W)**：W 里含 Synchronize，
  * 被拒之后 Node 用 readFileSync 打开会直接 EPERM（PowerShell 反而能读，很容易以为没事）。 */
 function denyWrite(file, { apply = false } = {}) {
+  if (isMac) {
+    // macOS 没有 icacls 那套细粒度 deny；直接把 owner 写位摘掉，效果等价且无需 sudo
+    if (!apply) { log.info('update: 待去写位 ' + file); return }
+    try { setReadonly(file, true); log.ok('update: 已去掉写位（chmod a-w）') }
+    catch (e) { log.warn('update: 去写位失败 ' + e.message) }
+    return
+  }
   const user = process.env.USERNAME || ''
   if (!apply) { log.info('update: 待加 ACL 拒写 ' + file); return }
   try {
@@ -132,6 +132,10 @@ function denyWrite(file, { apply = false } = {}) {
 }
 
 function allowWrite(file) {
+  if (isMac) {
+    try { setReadonly(file, false); log.ok('update: 已恢复写位') } catch { /* 本来就没有 */ }
+    return
+  }
   const user = process.env.USERNAME || ''
   try { execFileSync('icacls', [file, '/remove:d', user], { stdio: 'ignore' }); log.ok('update: 已摘 ACL 拒写') } catch { /* 本来就没有 */ }
 }

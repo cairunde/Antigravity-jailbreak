@@ -2,12 +2,14 @@
 //
 // 事故背景（论坛 12 楼那份诊断的机制，在本仓同样成立）：
 //   asar 把 `--cloud_code_endpoint` 改指本地后，`loadCodeAssist` 这类**账号类请求**也会进本代理；
-//   而我们过去只会裸连。用户如果用 Clash TUN 并且关掉了 Windows「系统代理」（ProxyEnable=0），
-//   node 发出的裸连接不一定被 TUN 接管 → 15 秒超时 → 502 → 应用卡在 OAuth 换 token，
-//   表现为「登录无网络」。所以按"配置 → 环境变量 → 系统代理 → 裸连"依次找出口，并把结果写进日志。
+//   而我们过去只会裸连。用户如果用 Clash TUN 并且关掉了系统代理（Windows ProxyEnable=0 /
+//   macOS 网络服务里 Proxy 关掉），node 发出的裸连接不一定被 TUN 接管 → 15 秒超时 → 502
+//   → 应用卡在 OAuth 换 token，表现为「登录无网络」。所以按"配置 → 环境变量 → 系统代理 → 裸连"
+//   依次找出口，并把结果写进日志。
 import { execFileSync } from 'node:child_process'
 import { connect as netConnect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
+import { isMac, parseScutilProxy } from '../util/platform.mjs'
 
 export const DIRECT = { kind: 'direct', url: '' }
 
@@ -24,10 +26,13 @@ export function parseProxyUrl(raw) {
   } catch { return null }
 }
 
-const defaultExec = (args) => execFileSync('reg', args, { encoding: 'utf8', windowsHide: true, timeout: 3000 })
+// Windows：注册表 Internet Settings
+const defaultWinExec = (args) => execFileSync('reg', args, { encoding: 'utf8', windowsHide: true, timeout: 3000 })
+// macOS：scutil --proxy（SystemConfiguration 的唯一无依赖读法）
+const defaultMacExec = (args) => execFileSync('scutil', args, { encoding: 'utf8', timeout: 3000 })
 
 /** 读 Windows「系统代理」：ProxyEnable=0x1 且 ProxyServer 是 http/https 才认 */
-export function systemProxy({ run = defaultExec } = {}) {
+export function systemProxy({ run = defaultWinExec } = {}) {
   try {
     const out = run(['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'])
     const get = (name) => {
@@ -44,6 +49,16 @@ export function systemProxy({ run = defaultExec } = {}) {
   } catch { return null }
 }
 
+/** 读 macOS 系统代理：scutil --proxy 里 HTTPS/HTTP 两段，取先开着的那个 */
+export function macSystemProxy({ run = defaultMacExec } = {}) {
+  try {
+    const raw = parseScutilProxy(run(['--proxy']))
+    return parseProxyUrl(raw)
+  } catch { return null }
+}
+
+export const readSystemProxy = (deps = {}) => (isMac ? macSystemProxy(deps) : systemProxy(deps))
+
 /** 显式配置 > 环境变量 > 系统代理 > 直连 */
 export function resolveEgress(cfg = {}, env = process.env, deps = {}) {
   const explicit = cfg.divert?.proxy
@@ -54,7 +69,7 @@ export function resolveEgress(cfg = {}, env = process.env, deps = {}) {
   const fromEnv = parseProxyUrl(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy)
   if (fromEnv) return { ...fromEnv, why: 'env' }
 
-  const fromSys = systemProxy(deps)
+  const fromSys = readSystemProxy(deps)
   if (fromSys) return { ...fromSys, why: 'system' }
 
   return { ...DIRECT, why: 'fallback-direct' }

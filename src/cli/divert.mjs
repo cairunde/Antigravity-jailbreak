@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
@@ -7,6 +7,7 @@ import { atomicWrite, readJson } from '../util/fs.mjs'
 import { startDivert } from '../layers/divert.mjs'
 import { listening, probeHttp } from '../probe/alive.mjs'
 import { ROOT } from '../util/paths.mjs'
+import { processCommand, portListeners, pidAlive as alive } from '../util/platform.mjs'
 
 const pidFile = (cfg) => join(cfg.stateDir, 'divert.pid')
 
@@ -20,11 +21,6 @@ export async function stopDivert(cfg) {
   for (let i = 0; i < 30 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100))
   rmSync(pidFile(cfg), { force: true })
   return true
-}
-
-function alive(pid) {
-  if (!pid) return false
-  try { process.kill(pid, 0); return true } catch { return false }
 }
 
 export async function run(cfg, { flags, opts, rest }) {
@@ -42,22 +38,16 @@ export async function run(cfg, { flags, opts, rest }) {
       // 所以不能只看端口有没有人听，要看是不是本目录起的。
       const http = await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)
       const pid = readPid(cfg)
-      const owner = (() => {
-       try { return execFileSync('wmic', ['process', 'where', 'ProcessId=' + pid, 'get', 'CommandLine', '/value'], { encoding: 'utf8', windowsHide: true }) } catch { return '' }
-      })()
+      // 是不是「本目录」起的：比对进程命令行里有没有本仓路径（win 靠 wmic，mac 靠 ps）
+      const owner = processCommand(pid)
       const mine = pid && alive(pid) && owner.includes(ROOT)
       if (http.ok && mine) { log.ok('divert 已在运行 :' + port + '（无需重复启动）'); return EXIT.OK }
       if (http.ok && !mine) {
         log.warn('端口 ' + port + ' 上是另一份副本起的代理（多半是旧解压目录）→ 换成本目录的')
         // pidfile 是各目录自己的，装不下别人的 pid，只能按端口找占用者
-        try {
-          const out = execFileSync('netstat', ['-ano'], { encoding: 'utf8', windowsHide: true })
-          for (const line of out.split('\n')) {
-            if (!line.includes(':' + port) || !/LISTENING/i.test(line)) continue
-            const p = Number(line.trim().split(/\s+/).pop())
-            if (p && p !== pid) { try { process.kill(p) } catch {} }
-          }
-        } catch {}
+        for (const p of portListeners(port).pids) {
+          if (p && p !== pid) { try { process.kill(p) } catch {} }
+        }
         await stopDivert(cfg)
         await new Promise((r) => setTimeout(r, 900))
       }
@@ -71,9 +61,15 @@ export async function run(cfg, { flags, opts, rest }) {
     const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', cwd: ROOT })
     child.unref()
     atomicWrite(pidFile(cfg), JSON.stringify({ pid: child.pid, at: Date.now(), port }))
-    await new Promise((r) => setTimeout(r, 700))
-    const ok = (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
+    // 起 node 进程 + 绑端口不保证在 700ms 内完成（mac 上尤其慢），轮询到真的通了为止。
+    // 这一步是安装流程的硬前置：早判失败会把一次正常的启动报成 error。
+    let ok = false
+    for (let i = 0; i < 40 && !ok; i++) {
+      await new Promise((r) => setTimeout(r, 300))
+      ok = Boolean(listening(port).listening) || (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`, { timeoutMs: 2000 })).ok
+    }
     log[ok ? 'ok' : 'error']('divert ' + (ok ? '已启动 :' + port : '启动后探活失败'))
+    if (!ok) log.warn('divert: 看 logs/divert.log；端口被别的程序占着就先腾出 ' + port)
     return ok ? EXIT.OK : EXIT.ACTION
   }
 

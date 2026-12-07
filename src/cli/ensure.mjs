@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
-import { processRunning } from '../probe/alive.mjs'
+import { isAppRunning, isLsRunning } from '../util/platform.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as update from '../layers/update.mjs'
 import * as scrub from '../layers/scrub.mjs'
@@ -36,8 +36,8 @@ export function run(cfg, { flags }) {
     if (st.notes.includes('need-reanchor')) { log.error('blocked: need-reanchor（形状 foreign，不瞎打）'); worst = Math.max(worst, EXIT.ACTION) }
     else if (st.notes.includes('foreign-armor')) { log.error('blocked: foreign-armor'); worst = Math.max(worst, EXIT.ACTION) }
     else if (st.pending) {
-      if (processRunning('language_server.exe').running && !flags.force) {
-        log.warn('binary: deferred（language_server 占着 exe，退出应用后重跑）')
+      if (isLsRunning() && !flags.force) {
+        log.warn('binary: deferred（language_server 占着二进制，退出应用后重跑）')
         worst = Math.max(worst, EXIT.ACTION)
       } else if (!flags.apply) { log.warn('binary: dry-run（待办 ' + st.pending + '）'); worst = Math.max(worst, EXIT.ACTION) }
       else {
@@ -52,7 +52,7 @@ export function run(cfg, { flags }) {
     const st = ide.status(cfg, prof.ok ? prof.profile : null)
     rows.push({ layer: 'ide', state: st.pending ? 'pending:' + st.notes.join(',') : 'aligned' })
     if (st.pending) {
-      if (processRunning('Antigravity.exe').running && !flags.force) {
+      if (isAppRunning() && !flags.force) {
         log.warn('ide: deferred（应用在跑，--force 可越过）')
         worst = Math.max(worst, EXIT.ACTION)
       } else if (!flags.apply) {

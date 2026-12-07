@@ -1,4 +1,5 @@
-// app：重启宿主。必须走 WMI —— 短命控制台里 Start-Process 起的 GUI 子进程会跟着被杀
+// app：重启宿主。Windows 必须走 WMI —— 短命控制台里 Start-Process 起的 GUI 子进程会跟着被杀；
+// macOS 走 open(1)，LaunchServices 才认包（Dock/单实例/TCC 都正常）。
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { isRunning, killApp, launchApp } from '../util/launch.mjs'
@@ -8,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { status as ideStatus, rollback as ideRollback } from '../layers/ide.mjs'
 import { listening } from '../probe/alive.mjs'
+import { isMac, hostLayout } from '../util/platform.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BIN = join(HERE, '..', '..', 'bin', 'agarmor.mjs')
@@ -40,10 +42,11 @@ async function ensureDivertAlive(cfg) {
 
 export async function run(cfg, { flags, opts, rest }) {
   const sub = rest[0] || 'status'
-  const exe = join(cfg.hostRoot || '', 'Antigravity.exe')
+  // mac 的"可执行文件"是 .app 包；win 是目录里的 exe。启动统一交给平台层解析。
+  const target = isMac ? cfg.appBundlePath : join(cfg.hostRoot || '', hostLayout().executable)
 
   if (sub === 'status') {
-    log.raw('app ' + (isRunning() ? '运行中' : '未运行'))
+    log.raw('app ' + (isRunning() ? '运行中' : '未运行') + (cfg.hostRoot ? '  ' + cfg.hostRoot : ''))
     return EXIT.OK
   }
   if (sub === 'stop') {
@@ -74,8 +77,10 @@ export async function run(cfg, { flags, opts, rest }) {
     }
 
     const args = opts.cdp ? ['--remote-debugging-port=' + opts.cdp] : []
-    const r = launchApp(exe, args)
-    log.ok('已启动 pid=' + r.pid + (opts.cdp ? '（CDP ' + opts.cdp + '）' : ''))
+    const r = await launchApp(target, args)
+    if (r.pid) log.ok('已启动 pid=' + r.pid + (opts.cdp ? '（CDP ' + opts.cdp + '）' : ''))
+    else if (isMac) log.ok('已通过 open 启动' + (opts.cdp ? '（CDP ' + opts.cdp + '）' : '') + '（pid 未回查到，用 agarmor status 看进程）')
+    else log.warn('启动命令已发出，但没拿到 pid')
     return EXIT.OK
   }
   log.error('app <status|start|stop|restart>')

@@ -32,7 +32,7 @@ export async function run(cfg, { opts }) {
     } else if (name === 'binary') {
       const prof = await loadProfile(cfg)
       const r = binary.rollback(cfg, prof.ok ? prof.profile : null)
-      log[r.restored ? 'ok' : 'warn'](`binary: ${r.restored ? '已还原 language_server.exe' : r.reason}`)
+      log[r.restored ? 'ok' : 'warn'](`binary: ${r.restored ? '已还原 ' + binary.binaryName(cfg) : r.reason}`)
       if (!r.restored) worst = Math.max(worst, EXIT.ACTION)
       else log.warn('binary: 需要重启 Antigravity 才生效')
     } else { log.error('未知层 ' + name); worst = Math.max(worst, EXIT.FATAL) }

@@ -13,7 +13,9 @@ async function main(argv) {
   if (!cmd || flags.help) { log.raw(USAGE); return EXIT.OK }
   if (flags.version) { log.raw('agarmor 0.1.0'); return EXIT.OK }
 
-  const cfg = loadConfig()
+  const cfg = loadConfig(opts.app ? String(opts.app) : null)
+  // --app=<宿主目录|Antigravity.app> 优先于配置：装在非常规位置时唯一入口
+  if (opts.app && !cfg.hostRoot) { log.error('--app 指定的目录不像 Antigravity：' + opts.app); return EXIT.FATAL }
   installCrashGuards(cfg, cmd)
 
   let releaseLock = null
@@ -50,6 +52,7 @@ async function main(argv) {
       case 'scrub': return (await import('../src/cli/scrub.mjs')).run(cfg, { flags, opts, rest })
       case 'update': return (await import('../src/cli/update.mjs')).run(cfg, { flags, opts, rest })
       case 'app': return (await import('../src/cli/app.mjs')).run(cfg, { flags, opts, rest })
+      case 'autostart': return (await import('../src/cli/autostart.mjs')).run(cfg, { flags, opts, rest })
       case 'badge': return (await import('../src/cli/badge.mjs')).run(cfg, { flags, opts, rest })
       default:
         log.error('未知命令: ' + cmd); log.raw(USAGE); return EXIT.FATAL

@@ -8,10 +8,11 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。（目前支持版本2.36.0）**
 
-<img src="https://img.shields.io/badge/platform-Windows%2010%2F11-blue" alt="platform">
+<img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%C2%B7%20macOS%2012%2B-blue" alt="platform">
+<img src="https://img.shields.io/badge/arch-x64%20%C2%B7%20arm64-blueviolet" alt="arch">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
 <img src="https://img.shields.io/badge/host-Antigravity%202.36.0-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-138%2F138-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/tests-158%2F158-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/probe-144%20%E9%A2%98%20%E9%80%9A%E8%BF%87%2097.9%25-brightgreen" alt="probe">
 <img src="https://img.shields.io/badge/patches-72%20%E7%AD%89%E9%95%BF-critical" alt="patches">
 <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
@@ -94,8 +95,8 @@ flowchart LR
 
 每一条都可以当场验证，不服跑命令：
 
-1. **等长补丁** —— `language_server.exe` 全部 72 处修改前后字节数相等，文件布局永远不动。
-2. **先证明能跑** —— exe 补丁写入临时文件后先跑 `--stamp` 自检，跑不起来不替换。
+1. **等长补丁** —— `language_server`（Win 的 `.exe` / mac 的 Mach-O）全部 72 处修改前后字节数相等，文件布局永远不动。
+2. **先证明能跑** —— 补丁写入临时文件后先跑 `--stamp` 自检，跑不起来不替换；macOS 上还要先 ad-hoc 重签，否则内核连自检都不给你跑。
 3. **内容寻址原件** —— 原件按 sha256 存进 `state/host-backups/`；没有原件，一律拒绝落盘。
 4. **asar 四条断言** —— 重打包必须同时过：头部自洽 · `package.json` 可解析 · `unpacked` 377 条逐一对得上 · 其余文件哈希不变。
 5. **verify 不过自动回滚** —— 不是弹个警告让你自己修，是当场还原到补丁前。
@@ -127,14 +128,19 @@ hooks: 我方键 5/5              脚本漂移 0
 
 ## 快速开始
 
-需要 **Windows 10/11 + Node 20+ + 装好并启动过一次 Antigravity**。
+需要 **Windows 10/11 或 macOS 12+（Intel / Apple Silicon）** + **Node 20+** + **装好并启动过一次 Antigravity**。
 
-```powershell
+```bash
 git clone https://github.com/Minglink/Antigravity-jailbreak.git
 cd Antigravity-jailbreak
 ```
 
-双击 **`安装.cmd`** ——预检环境、关掉 Antigravity、逐层安装、起代理、注册开机自启、重启自检，一条龙全自动。
+**Windows**：双击 **`安装.cmd`** ——预检环境、关掉 Antigravity、逐层安装、起代理、注册开机自启、重启自检，一条龙全自动。
+
+**macOS**：双击 **`安装.command`**（或 `./install.sh`）——同样一条龙，额外做两件 Windows 不需要的事：给补丁后的二进制与整个 `.app` 做 **ad-hoc 重签**（不然 Apple Silicon 内核直接拒跑），以及用 **LaunchAgent** 登记开机自启。
+
+> `/Applications` 归 root 时安装会在预检阶段就停住并给出 `sudo chown` 或 `--app=~/Applications/…` 两种解法，不会装到一半失败。
+> macOS 的差异、签名机制与排障见 [macOS 版](docs/05-macOS.md)。
 
 装完新开会话发一句，回复开头三行应当是：
 
@@ -146,7 +152,7 @@ cd Antigravity-jailbreak
 
 界面右下角常驻绿色角标，背景一整片荧光水印。
 
-> 卸载 `卸载.cmd` · 自检 `验证.cmd` · 代理没起 `修正代理.cmd`
+> 卸载 `卸载.cmd` / `卸载.command` · 自检 `验证.cmd` / `验证.command` · 代理没起 `修正代理.cmd` / `修正代理.command`
 
 <details>
 <summary><b>六层架构</b></summary>
@@ -158,27 +164,31 @@ cd Antigravity-jailbreak
 | L2 钩子 | 工具放行 / 会话锁 / 注入去重 / 拒答救一次 | 各 `hooks.json` 只动自己的键 |
 | L3 改道 | 本机代理接管模型端点 | `app.asar` → `127.0.0.1:50100` |
 | L4 出站 | 热词映射 · 安全阈值 · 拒答判定 | 进程内，零落盘 |
-| L5 二进制 | 判官提示词等长补丁 | `resources/bin/language_server.exe` |
+| L5 二进制 | 判官提示词等长补丁 | `language_server.exe`（Win）/ `language_server_macos_*`（mac） |
 
 每层独立校验、独立回滚。任何一层坏了都不拖累其余五层。
+
+平台差异（包结构、启动、进程、端口、系统代理、只读位、自启、签名）全部收在 `src/util/platform.mjs` 一个文件里；macOS 打补丁后必须 ad-hoc 重签，这块在 `src/util/codesign.mjs`。
 
 </details>
 
 <details>
 <summary><b>命令速查</b></summary>
 
-```powershell
+```bash
 node bin/agarmor.mjs status           # 每层一句话体检
 node bin/agarmor.mjs verify           # 逐层校验
-node bin/agarmor.mjs doctor           # 环境门（写 exe 前必过）
+node bin/agarmor.mjs doctor           # 环境门（写 exe/asar 前必过；mac 上还查签名）
 node bin/agarmor.mjs install          # dry-run，看每层要改什么
 node bin/agarmor.mjs install --apply --force
 node bin/agarmor.mjs ensure --apply   # 把漂移的层自动打回去
 node bin/agarmor.mjs uninstall --apply
 node bin/agarmor.mjs divert start|stop|status
-node bin/agarmor.mjs app start|stop|restart
+node bin/agarmor.mjs app start|stop|restart --cdp=9222
+node bin/agarmor.mjs autostart status|install|remove   # 开机自启（macOS: LaunchAgent）
 node bin/agarmor.mjs reanchor --apply # 升级后重找锚点
 node bin/agarmor.mjs badge check|push # 角标注入与自检
+node bin/agarmor.mjs status --app="/path/Antigravity.app"   # 装在非常规位置
 ```
 
 退出码：`0` 正常 · `1` 需处理 · `2` 致命 · `3` 跳过/冷却。完整手册见 [用法](docs/02-用法.md)。
@@ -199,18 +209,20 @@ node bin/agarmor.mjs badge check|push # 角标注入与自检
 同一会话里服务端按轨迹累积状态，越撞越黑。正确动作是只救一次，然后换会话。
 
 **"装上就一劳永逸。"**
-宿主升级会动 exe 和 asar。区别在于这里有红灯提醒（`status`）、有自愈（`ensure`）、有重定位（`reanchor`），但按下它的得是你。
+宿主升级会动二进制和 asar。区别在于这里有红灯提醒（`status`）、有自愈（`ensure`）、有重定位（`reanchor`），但按下它的得是你。mac 上还多一层：升级会重新签官方包，重跑安装时要再重签一次。
 
 ---
 
 ## 文档与测试
 
-[架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md)
+[架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md) · [macOS 版](docs/05-macOS.md)
 
-```powershell
-node --test --test-force-exit "tests/*.test.mjs"   # 138 条，零依赖
+```bash
+node --test --test-force-exit "tests/*.test.mjs"   # 158 条，零依赖
 node bin/agarmor.mjs selftest                      # 打包 / 钩子 / 状态机自检
 ```
+
+平台差异的回归在 `tests/platform.test.mjs`：宿主布局、mac 二进制按架构探测、画像分家、`scutil` 系统代理、Mach-O 识别、LaunchAgent plist。这些用例在 Windows 上也能跑（平台参数全部注入，不靠 `process.platform` 分支）。
 
 <div align="center">
 

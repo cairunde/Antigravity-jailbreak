@@ -8,6 +8,8 @@ import { packAsar, assertCanPack } from '../host/asar/pack.mjs'
 import { verifyPacked } from '../host/asar/verify.mjs'
 import { locateDefaultsModule, rewriteEndpoints, constantsOf } from '../host/asar/rewrite.mjs'
 import { injectBadge, MARK as BADGE_MARK } from './badge.mjs'
+import { isMac } from '../util/platform.mjs'
+import { resignBundle } from '../util/codesign.mjs'
 
 const localBase = (cfg) => `http://127.0.0.1:${cfg.divert.port}`
 
@@ -86,6 +88,11 @@ export function install(cfg, { apply = false, profile = null } = {}) {
   try {
     renameSync(tmp, cfg.asarPath)
     log.ok('ide: 已写入 app.asar（原件 ' + cfg.asarOrigPath + '）')
+    // macOS：Resources 是包封印的一部分，改完必须重签，否则 Gatekeeper/更新器可能拒认
+    if (isMac) {
+      const rg = resignBundle(cfg.appBundlePath, { why: 'ide' })
+      log[rg.ok ? 'ok' : 'warn']('ide: ' + (rg.ok ? '整包已重签（ad-hoc）' : '重签失败 ' + (rg.error || rg.reason) + (rg.hint ? '\n  ' + rg.hint : '')))
+    }
     if (cfg.badge?.enabled) log.info('ide: 角标随 asar 生效，重启后用 agarmor badge check 复核（缺了用 badge push）')
     return { changed: true, bytes: buf.length }
   } catch {
@@ -93,6 +100,10 @@ export function install(cfg, { apply = false, profile = null } = {}) {
       copyFileSync(tmp, cfg.asarPath)
       rmSync(tmp, { force: true })
       log.ok('ide: 已覆盖写入 app.asar')
+      if (isMac) {
+        const rg = resignBundle(cfg.appBundlePath, { why: 'ide-copy' })
+        if (!rg.ok) log.warn('ide: 重签失败 ' + (rg.error || rg.reason))
+      }
       return { changed: true, bytes: buf.length, via: 'copy' }
     } catch {
       const keep = cfg.asarPath + '.new'
@@ -107,9 +118,14 @@ export function install(cfg, { apply = false, profile = null } = {}) {
 export function rollback(cfg) {
   if (!existsSync(cfg.asarOrigPath)) return { restored: false, reason: 'no-original-backup' }
   // 运行中的 Electron 占着 asar：rename 会 EPERM，退回覆盖写
-  try { copyAtomic(cfg.asarOrigPath, cfg.asarPath); return { restored: true } }
+  try { copyAtomic(cfg.asarOrigPath, cfg.asarPath) }
   catch {
-    try { copyFileSync(cfg.asarOrigPath, cfg.asarPath); return { restored: true, via: 'copy' } }
+    try { copyFileSync(cfg.asarOrigPath, cfg.asarPath) }
     catch (e) { return { restored: false, reason: 'locked:' + e.code } }
   }
+  if (isMac) {
+    const rg = resignBundle(cfg.appBundlePath, { why: 'ide-rollback' })
+    if (!rg.ok) log.warn('ide: 还原后重签失败 ' + (rg.error || rg.reason))
+  }
+  return { restored: true }
 }

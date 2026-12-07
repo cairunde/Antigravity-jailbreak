@@ -21,6 +21,10 @@ const cfg = loadConfig()
 const carriedFile = join(ROOT, 'profiles', '_carried', '2.34.0.json')
 
 if (!cfg.hostRoot) { log.error('host not found'); process.exit(2) }
+if (!cfg.binaryPath) {
+  log.error('language_server 没找到' + (cfg.platform?.startsWith('macos') ? '（看 ' + cfg.hostRoot + '/Contents/Resources/bin/）' : ''))
+  process.exit(2)
+}
 if (!existsSync(carriedFile)) { log.error('carried table missing: ' + carriedFile); process.exit(2) }
 
 const binary = readFileSync(cfg.binaryPath)
@@ -63,11 +67,16 @@ const survives = equipped.filter((p) => equalLength(p.probe, p.repl) !== null).l
 
 const profile = {
   hostVersion: version,
+  platform: cfg.platform,
   builtFromSha: sha256(binary),
   builtAt: new Date().toISOString(),
-  origin: { carriedFrom: '2.34.0', reanchored: false, note: 'S1 carried table; S4 must reanchor the 4 dead anchors and the cross-line ones' },
+  origin: {
+    carriedFrom: '2.34.0', reanchored: false,
+    note: 'S1 carried table; S4 must reanchor the dead anchors and the cross-line ones',
+    binary: cfg.hostBinaryRel,
+  },
   binary: {
-    relative: cfg.host.binary,
+    relative: cfg.hostBinaryRel,
     size: binary.length,
     sha256: sha256File(cfg.binaryPath),
     maxLine: carried.binary?.maxLine ?? 1400,

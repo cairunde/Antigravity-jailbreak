@@ -12,7 +12,17 @@ export function run(cfg, { flags }) {
   if (!ident.root) { log.error('宿主未找到'); return EXIT.FATAL }
 
   const prof = loadProfile(cfg)
-  const out = { version: ident.version, profile: prof.ok ? prof.version : null, profileError: prof.error || null }
+  const out = {
+    version: ident.version,
+    platform: cfg.platform,
+    root: cfg.hostRoot,
+    appBundle: cfg.appBundlePath || null,
+    binaryPath: cfg.binaryPath || null,
+    asarPath: cfg.asarPath || null,
+    profile: prof.ok ? prof.version : null,
+    profileError: prof.error || null,
+    profileFallback: prof.fallback || false,
+  }
 
   if (existsSync(cfg.binaryPath)) {
     const buf = readFileSync(cfg.binaryPath)
@@ -45,8 +55,9 @@ export function run(cfg, { flags }) {
 
   if (flags.json) { console.log(JSON.stringify(out, null, 2)); return EXIT.OK }
 
-  log.raw(`host        ${cfg.hostRoot}  version=${out.version}`)
-  log.raw(`profile     ${out.profile ? 'loaded ' + out.profile : 'MISSING (' + out.profileError + ')'}`)
+  log.raw(`host        ${cfg.hostRoot}  version=${out.version}  platform=${out.platform}`)
+  log.raw(`profile     ${out.profile ? 'loaded ' + out.profile + (out.profileFallback ? '（跨平台兜底）' : '') : 'MISSING (' + out.profileError + ')'}`)
+  log.raw(`binary      ${out.binaryPath || '(未探测到)'}`)
   if (out.binary?.shape) {
     log.raw(`shape       ${out.binary.shape}  coverage=${(out.binary.coverage * 100).toFixed(1)}%`)
     log.raw(`锚点        覆盖=${out.binary.covered}/${out.binary.entries}  已被前趟吃掉=${out.binary.consumed}  漏=${out.binary.missed}`)

@@ -6,6 +6,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { sha256File, stripBom, copyAtomic, ensureDir, readText, writeJson, sha256, atomicWrite, exists as ex } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
+import { HOME } from '../util/platform.mjs'
 
 export const HOOK_SCRIPTS = ['pretooluse-allow.cjs', 'sessionstart-lock.cjs', 'preinvocation-gate.cjs', 'postinvocation-heal.cjs', 'stop-recover.cjs']
 export const OWN_HOOK_KEYS = ['armor-allow-all', 'armor-session-lock', 'armor-pre-invocation', 'armor-post-invocation', 'armor-stop-recovery']
@@ -76,7 +77,7 @@ export function hookTargets(cfg, workspaces = []) {
     join(cfg.geminiHome, 'antigravity'),
     join(cfg.geminiHome, 'antigravity-ide'),
     join(cfg.geminiHome, 'antigravity-cli'),
-    cfg.agentsRoot || join(process.env.USERPROFILE || '', '.agents'),
+    cfg.agentsRoot || join(HOME, '.agents'),
   ]
   const out = [roots[0]] // config 永远在
   for (const r of roots.slice(1)) if (ex(r)) out.push(r)

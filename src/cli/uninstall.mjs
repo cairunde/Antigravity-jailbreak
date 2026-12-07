@@ -1,4 +1,4 @@
-// uninstall：固定顺序逆放 —— binary → asar → rules → hooks → baseline → 停代理 → 清戳
+// uninstall：固定顺序逆放 —— binary → asar → rules → hooks → baseline → 停代理 → 撤自启 → 清戳
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 import { clearStamp, readStamp } from '../state/stamp.mjs'
@@ -10,10 +10,12 @@ import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import { stopDivert } from './divert.mjs'
+import * as autostart from '../util/autostart.mjs'
+import { isMac } from '../util/platform.mjs'
 
 export async function run(cfg, { flags }) {
   const prof = await loadProfile(cfg)
-  const plan = ['binary', 'asar', 'rules', 'hooks', 'baseline', '停代理', '清戳']
+  const plan = ['binary', 'asar', 'rules', 'hooks', 'baseline', '停代理', ...(isMac ? ['撤自启'] : []), '清戳']
   log.info('卸载顺序：' + plan.join(' → '))
   if (!flags.apply) { log.warn('dry-run；加 --apply 执行'); return EXIT.ACTION }
 
@@ -39,6 +41,11 @@ export async function run(cfg, { flags }) {
 
   await stopDivert(cfg)
   log.ok('divert: 已停')
+
+  if (isMac) {
+    const au = autostart.remove({ apply: true })
+    log[au.ok ? 'ok' : 'warn']('autostart: ' + (au.ok ? '已撤销 LaunchAgent' : '撤销失败'))
+  }
 
   clearStamp(cfg)
   log.ok('戳已清')

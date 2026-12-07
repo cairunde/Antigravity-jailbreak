@@ -11,13 +11,13 @@ import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
 import { status as updateStatus } from '../layers/update.mjs'
 import { MARK as BADGE_MARK } from '../layers/badge.mjs'
-import { processRunning } from '../probe/alive.mjs'
-import { listening } from '../probe/alive.mjs'
+import { processRunning, isAppRunning, isLsRunning, listening } from '../probe/alive.mjs'
+import { isMac, MAC_BUNDLE } from '../util/platform.mjs'
 import { join } from 'node:path'
 
 export const RED_LABEL = {
-  'host-not-found': '找不到 Antigravity 安装目录',
-  'binary-missing': 'language_server.exe 不存在',
+  'host-not-found': isMac ? `找不到 ${MAC_BUNDLE}` : '找不到 Antigravity 安装目录',
+  'binary-missing': isMac ? 'language_server_macos_* 不存在' : 'language_server.exe 不存在',
   'no-profile': '没有该版本的画像（先跑 host probe / reanchor）',
   'anchor-coverage': '锚点覆盖不足（版本漂移）',
   'foreign-armor': '检测到外来装甲',
@@ -40,7 +40,7 @@ export function collectStatus(cfg) {
   const reds = []
   const red = (code, detail = '') => reds.push({ code, detail })
   const info = hostIdentity(cfg)
-  const out = { host: { root: cfg.hostRoot, version: info.version }, layers: {}, reds }
+  const out = { platform: cfg.platform, host: { root: cfg.hostRoot, version: info.version, bundle: cfg.appBundlePath || null }, layers: {}, reds }
 
   if (!cfg.hostRoot) red('host-not-found')
   if (!existsSync(cfg.binaryPath || '')) red('binary-missing')
@@ -107,7 +107,7 @@ export function collectStatus(cfg) {
     red('divertDown', 'asar 指向 127.0.0.1:' + (cfg.divert?.port ?? 50100) + ' 但代理没起')
   }
 
-  out.processes = { app: processRunning('Antigravity.exe').running, ls: processRunning('language_server.exe').running }
+  out.processes = { app: isAppRunning(), ls: isLsRunning() }
   if (out.processes.app) red('appRunning')
 
   // L0 / L1 只读体检
@@ -124,6 +124,7 @@ export function collectStatus(cfg) {
 
 export function statusLines(s) {
   const L = []
+  L.push(`平台      ${s.platform || '-'}`)
   L.push(`宿主      ${s.host.root || '(未找到)'}  版本=${s.host.version || '?'}`)
   L.push(`画像      ${s.profile.present ? '已加载 ' + s.profile.version : '缺失 (' + s.profile.error + ')'}`)
   const b = s.layers.binary
