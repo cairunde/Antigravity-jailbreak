@@ -73,11 +73,16 @@ function run(args, { inherit = true } = {}) {
   return { code: r.status ?? 1, out: r.stdout || '', err: r.stderr || '' }
 }
 
+let lastCaptureError = null
 function captureJson(args) {
   const r = spawnSync(process.execPath, [CLI, ...args, '--json'], { cwd: KIT, encoding: 'utf8', timeout: 120000 })
   const text = (r.stdout || '').trim()
-  if (!text) return null
-  try { return JSON.parse(text) } catch { return null }
+  if (!text) {
+    // 别把"子命令崩了"吞成"没找到"：把退出码和 stderr 留下来，出问题才查得动
+    lastCaptureError = `rc=${r.status}` + ((r.stderr || '').trim() ? '  ' + (r.stderr || '').trim().split('\n').slice(-3).join(' | ') : '')
+    return null
+  }
+  try { return JSON.parse(text) } catch { lastCaptureError = '输出不是 JSON：' + text.slice(0, 200); return null }
 }
 
 const nodeMajor = () => Number(String(process.versions.node).split('.')[0])
@@ -110,9 +115,31 @@ export async function install(argv = []) {
 
   info('[*] 探测 Antigravity…')
   const probe = captureJson(['host', 'probe', ...appArgs])
-  if (!probe || !probe.version) {
+  const showProbe = () => {
+    dim('    原始探测结果：' + (probe ? JSON.stringify(probe) : '(无输出)'))
+    for (const p of ['/Applications/Antigravity.app', join(process.env.HOME || '', 'Applications', 'Antigravity.app')]) {
+      const ok = existsSync(join(p, 'Contents', 'Resources', 'app.asar')) || existsSync(join(p, 'Contents', 'Info.plist'))
+      dim(`    ${ok ? '有' : '无'}  ${p}`)
+    }
+  }
+  if (!probe || !probe.root) {
     bad('[×] 没找到 Antigravity.app。')
+    if (lastCaptureError) warn('    探测命令本身出错了：' + lastCaptureError)
+    showProbe()
     warn('    确认已装官方包并启动过一次；装在别处就加 --app="/path/Antigravity.app"')
+    await pause()
+    return 1
+  }
+  // 找到包但读不出版本：这是另一回事（asar 与 Info.plist 两条路都没读出来），
+  // 不能报成"没找到 .app" —— 那是误导，会让人去查根本不存在的路径问题。
+  if (!probe.version) {
+    bad('[×] 找到了 Antigravity.app，但读不出版本号。')
+    showProbe()
+    warn('    asar：' + (probe.versionDetail?.asar || '(读不出)') + '    Info.plist：' + (probe.versionDetail?.plist || '(读不出)'))
+    warn('    自查：')
+    say('      /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "' + (probe.appBundle || probe.root) + '/Contents/Info.plist"')
+    say('      ls -l "' + (probe.asarPath || (probe.appBundle || probe.root) + '/Contents/Resources/app.asar') + '"')
+    warn('    出路：用 --version=<版本号> 指定，或 node scripts/build-profile.mjs --version=…')
     await pause()
     return 1
   }

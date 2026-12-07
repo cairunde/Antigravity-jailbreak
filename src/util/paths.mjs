@@ -187,14 +187,34 @@ export function asarVersion(asarPath) {
   } catch { return null }
 }
 
-/** macOS 兜底：asar 读不出时从 Info.plist 拿 CFBundleShortVersionString */
+/**
+ * macOS 的 Info.plist 兜底。
+ *
+ * 注意：真机上的 .app 常常是**二进制 plist**（bplist00），正则一个字符都匹配不到 ——
+ * 之前这条兜底在真机上等于没有，于是一旦 asar 那条路也失败，版本就彻底变成 null，
+ * 上层还会把它误报成"没找到 Antigravity.app"。所以这里 XML 匹配失败就交给 plutil。
+ */
 export function plistVersion(appPath) {
+  const p = join(appPath, 'Contents', 'Info.plist')
   try {
-    const xml = readFileSync(join(appPath, 'Contents', 'Info.plist'), 'utf8')
+    const xml = readFileSync(p, 'utf8')
     const m = xml.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)
-    return m ? m[1].trim() : null
+    if (m) return m[1].trim()
+  } catch { /* 可能不存在或不许读 */ }
+  if (!isMac) return null
+  try {
+    const { execFileSync } = require_cp()
+    const out = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', p], {
+      encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    return out || null
   } catch { return null }
 }
+
+/** 带 spctl/hdiutil 之类系统工具时用；只在 plistVersion 里用到 */
+import { execFileSync } from 'node:child_process'
+
+function require_cp() { return { execFileSync } }
 
 /**
  * 宿主版本：两个来源，两边都可能对、也可能互相矛盾。

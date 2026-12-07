@@ -58,6 +58,12 @@ export function run(cfg, { flags }) {
 
   if (flags.json) { console.log(JSON.stringify(out, null, 2)); return EXIT.OK }
 
+  if (!out.version) {
+    log.error('读不出版本号（asar 与 Info.plist 都没读到）')
+    log.warn('  asar=' + (out.versionDetail?.asar || '(null)') + '  plist=' + (out.versionDetail?.plist || '(null)'))
+    log.warn('  可以用 --version=<版本号> 指定，或先修好包')
+  }
+
   log.raw(`host        ${cfg.hostRoot}  version=${out.version}  platform=${out.platform}`)
   if (detail.conflict) {
     log.warn(`版本不一致：app.asar=${detail.asar}  Info.plist=${detail.plist}`)
