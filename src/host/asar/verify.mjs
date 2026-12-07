@@ -4,11 +4,28 @@
 //  3) unpacked 条数与原件相同，且每条在磁盘上存在
 //  4) 除被重写的模块外，所有非 unpacked 文件字节哈希与原件一致
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { sha256 } from '../../util/fs.mjs'
+import { hostLayout } from '../../util/platform.mjs'
 import { openAsar, readEntry } from './read.mjs'
 
-export function verifyPacked(original, packedPath, { host = null, hostRoot = null, overrides = new Map(), expectVersion = null } = {}) {
+/**
+ * unpacked 内容到底在哪。
+ *
+ * 正确规则是"跟 asar 同级"（electron-builder 的口径）：`<asar 所在目录>/app.asar.unpacked`。
+ * 原来这里写死成 `<root>/resources/app.asar.unpacked`，在 Windows 上恰好对，
+ * 在 macOS 上（Contents/Resources/）就永远判定"377 个文件都不存在" —— 移植时的典型硬编码残留。
+ * 这里按可信度依次试，全都不存在才报 missing。
+ */
+export function unpackedDirs({ asarPath = null, root = null, plat = process.platform } = {}) {
+  const out = []
+  if (asarPath) out.push(join(dirname(asarPath), 'app.asar.unpacked'))
+  if (root) out.push(join(root, hostLayout(plat).resources, 'app.asar.unpacked'))
+  if (root) out.push(join(root, 'resources', 'app.asar.unpacked')) // 老 Windows 布局，留作兜底
+  return [...new Set(out)]
+}
+
+export function verifyPacked(original, packedPath, { host = null, hostRoot = null, unpackedDir = null, overrides = new Map(), expectVersion = null } = {}) {
   const root = host || hostRoot
   const reasons = []
   const out = { ok: false, reasons }
@@ -30,17 +47,22 @@ export function verifyPacked(original, packedPath, { host = null, hostRoot = nul
   if (expectVersion && version && version !== expectVersion) reasons.push('version-changed:' + version)
   out.version = version
 
-  // 3) unpacked 条数与存在性
+  // 3) unpacked 条数与存在性（目录按 asar 同级优先）
   if (packed.unpacked.length !== original.unpacked.length) {
     reasons.push('unpacked-count:' + packed.unpacked.length + '/' + original.unpacked.length)
   }
+  const candidates = unpackedDir ? [unpackedDir, ...unpackedDirs({ asarPath: packedPath, root })] : unpackedDirs({ asarPath: packedPath, root })
+  const dir = candidates.find((d) => existsSync(d)) || candidates[0]
+  out.unpackedDir = dir
   const missingOnDisk = []
   for (const e of packed.unpacked) {
-    const p = root ? join(root, 'resources', 'app.asar.unpacked', ...e.path.split('/').filter(Boolean)) : null
-    if (!p) { missingOnDisk.push(e.path); continue }
+    const p = join(dir, ...e.path.split('/').filter(Boolean))
     if (!existsSync(p)) missingOnDisk.push(e.path)
   }
-  if (missingOnDisk.length) reasons.push('unpacked-missing-on-disk:' + missingOnDisk.length)
+  if (missingOnDisk.length) {
+    reasons.push('unpacked-missing-on-disk:' + missingOnDisk.length)
+    if (!existsSync(dir)) reasons.push('unpacked-dir-missing:' + dir)
+  }
   out.missingOnDisk = missingOnDisk.slice(0, 10)
 
   // 4) 非重写文件逐字节一致

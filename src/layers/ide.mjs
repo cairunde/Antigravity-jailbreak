@@ -1,6 +1,6 @@
 // L3 asar 层：常量重写 + 重打包（永远从 .armor-orig 原件起算）
 import { existsSync, readFileSync, renameSync, copyFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { atomicWrite, copyAtomic } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
 import { openAsar, readEntry } from '../host/asar/read.mjs'
@@ -75,8 +75,7 @@ export function install(cfg, { apply = false, profile = null } = {}) {
   log.info(`ide: packed=${packedCount} unpacked=${unpackedCount} size ${asar.size} → ${buf.length}`)
   if (!apply) return { changed: false, planned: true }
 
-  const tmp = cfg.asarPath + '.new'
-  // 同 binary 层：写不进去先说人话（macOS 的 App 管理 TCC 是 EPERM，不是权限位）
+  const tmp = cfg.asarPath + '.new'  // 同 binary 层：写不进去先说人话（macOS 的 App 管理 TCC 是 EPERM，不是权限位）
   try {
     atomicWrite(tmp, buf)
   } catch (e) {
@@ -85,9 +84,18 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     if (ex.hint) for (const line of String(ex.hint).split('\n')) log.warn('  ' + line)
     return { changed: false, reason: ex.code, hint: ex.hint }
   }
-  const v = verifyPacked(asar, tmp, { host: cfg.hostRoot, overrides, expectVersion: profile?.hostVersion || null })
+  const v = verifyPacked(asar, tmp, {
+    host: cfg.hostRoot,
+    // unpacked 跟 asar 同级（mac 上是 Contents/Resources/app.asar.unpacked）
+    unpackedDir: join(dirname(cfg.asarPath), 'app.asar.unpacked'),
+    overrides,
+    expectVersion: profile?.hostVersion || null,
+  })
   if (!v.ok) {
     log.error('ide: 宿主口径自检不过 —— ' + v.reasons.join(', '))
+    if (v.unpackedDir) log.warn('ide: unpacked 目录按 ' + v.unpackedDir + ' 校验')
+    // 自检不过就别在包内留一个 7MB 的 app.asar.new：既脏了人家目录，也容易让人误以为已经改过
+    try { rmSync(tmp, { force: true }) } catch {}
     return { changed: false, reason: 'verify-failed', reasons: v.reasons, tmp }
   }
   log.ok('ide: 四条自检全过')
